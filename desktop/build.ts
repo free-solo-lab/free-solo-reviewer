@@ -122,6 +122,7 @@ export async function buildDesktop() {
     runtime,
     runtimePackage(metadata, JSON.parse(packageLock), server.metafile!),
     process.arch,
+    root,
   );
   await writeFile(
     join(target, 'versions.json'),

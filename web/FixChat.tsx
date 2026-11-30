@@ -3,7 +3,7 @@ import type { FixChat } from '../shared/fix-chat';
 import type { Snapshot } from '../shared/model';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from './api';
-import { queryKeys } from './queries';
+import { queryKeys, useRepositories } from './queries';
 import { Markdown } from './Markdown';
 import { IconButton } from './icons';
 import { Dialog, DialogClose, DialogTitle } from './ui/Dialog';
@@ -43,7 +43,7 @@ export function FixChatWindow({
 }) {
   // Codex edits a working folder: local changes, or a PR checked out in the repository.
   const locals = snapshots.filter((snapshot) => snapshot.local || snapshot.pr);
-  const { drafts, openSource } = useWorkspace();
+  const { drafts, openSource, updateDraft } = useWorkspace();
   const [repoId, setRepoId] = useState(locals[0]?.repoId ?? '');
   const queryClient = useQueryClient();
   const [chat, setChat] = useState<FixChat | null>(null);
@@ -146,12 +146,34 @@ export function FixChatWindow({
       follow.current = true;
       setChat(value);
       void queryClient.invalidateQueries({ queryKey: queryKeys.fixAttention });
+      // A folder named in the task becomes readable; the row of folders shows it.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.repositories });
       setMessage('');
     } catch (error) {
       fail(error, () => void start(action, { ...step, acceptChanges: true }));
     } finally {
       setBusy(false);
     }
+  };
+  /**
+   * A task written in the chat becomes a Codex step of the review, like a task on code lines but
+   * without them, and runs at once; it stays in the review's steps and history.
+   */
+  const giveTask = async () => {
+    const draft = drafts.find((item) => item.snapshotId === snapshot?.id && item.state === 'draft');
+    if (!draft) {
+      setError(t('Open the review of this version first: the task is kept in its draft.'));
+      return;
+    }
+    const id = crypto.randomUUID();
+    updateDraft({
+      ...draft,
+      comments: [
+        ...draft.comments,
+        { id, body: message.trim(), evidence: null, selected: false, forCodex: true },
+      ],
+    });
+    await start('step', { stepId: id });
   };
   const respond = async (answer?: string, approved?: boolean, acceptChanges?: boolean) => {
     if (!pending) return;
@@ -170,6 +192,7 @@ export function FixChatWindow({
       setMessage('');
       follow.current = true;
       void queryClient.invalidateQueries({ queryKey: queryKeys.fixAttention });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.repositories });
     } catch (error) {
       fail(error, () => void respond(answer, approved, true));
     } finally {
@@ -241,6 +264,7 @@ export function FixChatWindow({
             : t('A plan for the selected comments. Fixes go into the working folder once started.')}
         </span>
       </div>
+      <ReadFolders repoId={repoId} disabled={busy || running} />
       <FixPlan
         tasks={loaded ? tasks : []}
         completed={completed}
@@ -386,7 +410,7 @@ export function FixChatWindow({
               ? pending.kind === 'question'
                 ? t('Your answer to the question…')
                 : t('Comment on the decision (optional)…')
-              : t('Clarify the plan or add a task for the comments…')
+              : t('A new task for Codex, or what to change in the plan…')
           }
           value={message}
           onChange={(event) => setMessage(event.target.value)}
@@ -434,6 +458,16 @@ export function FixChatWindow({
               >
                 {tasks.length ? t('Discuss the plan') : t('Draft plan')}
               </button>
+              {!running && !!message.trim() && (
+                <button
+                  className="primary"
+                  disabled={!loaded || busy || analysisRunning}
+                  title={t('Codex does this task in the working folder now')}
+                  onClick={() => void giveTask()}
+                >
+                  {t('Give to Codex')}
+                </button>
+              )}
               {tasks.length > 0 && !running && (
                 <>
                   <button
@@ -487,5 +521,85 @@ export function FixChatWindow({
         {analysisRunning && <small>{t('Wait for the current analysis to finish.')}</small>}
       </footer>
     </Dialog>
+  );
+}
+
+/**
+ * Folders outside the working folder that Codex may read, such as a sibling project to take as a
+ * sample. Codex never changes them; the sandbox keeps writes to the working folder.
+ */
+function ReadFolders({ repoId, disabled }: { repoId: string; disabled: boolean }) {
+  const repositories = useRepositories();
+  const queryClient = useQueryClient();
+  const folders = repositories.data?.find((repo) => repo.id === repoId)?.readFolders ?? [];
+  const [adding, setAdding] = useState(false);
+  const [path, setPath] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (next: string[]) => {
+    setSaving(true);
+    setError('');
+    try {
+      await api(`/repositories/${repoId}/read-folders`, 'PUT', { folders: next });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.repositories });
+      setAdding(false);
+      setPath('');
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className={styles.fixChatFolders}>
+      <span>{t('Codex may also read:')}</span>
+      {folders.map((folder) => (
+        <span key={folder} className={styles.folderChip} title={folder}>
+          <code>{folder.split('/').pop()}</code>
+          <button
+            aria-label={t('Stop letting Codex read {0}', folder)}
+            title={t('Stop letting Codex read {0}', folder)}
+            disabled={disabled || saving}
+            onClick={() => void save(folders.filter((item) => item !== folder))}
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      {!folders.length && !adding && <span>{t('only the working folder')}</span>}
+      {adding ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (path.trim()) void save([...folders, path.trim()]);
+          }}
+        >
+          <input
+            autoFocus
+            aria-label={t('Full path of a folder Codex may read')}
+            placeholder="/Users/…/project"
+            value={path}
+            disabled={saving}
+            spellCheck={false}
+            onChange={(event) => setPath(event.target.value)}
+          />
+          <button type="submit" disabled={saving || !path.trim()}>
+            {t('Allow reading')}
+          </button>
+          <button type="button" className="text-button" onClick={() => setAdding(false)}>
+            {t('Cancel')}
+          </button>
+        </form>
+      ) : (
+        <button className="text-button" disabled={disabled} onClick={() => setAdding(true)}>
+          {t('+ Folder')}
+        </button>
+      )}
+      {error && (
+        <p role="alert" className={styles.folderError}>
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

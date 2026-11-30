@@ -39,6 +39,8 @@ export const scenarioSchema = z.object({
       branch: z.string(),
       confidence: confidenceSchema,
       evidence: z.array(evidenceSchema),
+      /** The entry method this step hands over to: an event, message or call it receives. */
+      next: z.string().optional(),
     }),
   ),
 });
@@ -146,6 +148,8 @@ export interface Repository {
   slug: string;
   /** The `gh` account that acts on this repository; without it, the active `gh` account. */
   githubUser?: string;
+  /** Folders outside the repository Codex may read while fixing it, such as a sibling project. */
+  readFolders?: string[];
 }
 /** GitHub accounts `gh` is logged in to on github.com. */
 export interface GitHubAccounts {
@@ -282,6 +286,8 @@ export interface IndexedType {
 export interface Contract {
   format?: 'openapi' | 'openapi-fragment' | 'thrift' | 'protobuf' | 'graphql' | 'antlr';
   source?: { before: string | null; after: string | null; patch: string };
+  /** Routes that reference a path fragment from a root document outside this change. */
+  openApiPaths?: { before: string[]; after: string[] };
   id: string;
   repoId: string;
   path: string;
@@ -339,7 +345,27 @@ export interface ChangeCard {
   /** Describes what the user sees: a change of the user interface. */
   ui?: boolean;
 }
+/** One change of the user interface as the user meets it, gathered from the change cards. */
+export interface InterfaceChange {
+  id: string;
+  /** What was done, in a few plain words. */
+  title: string;
+  /** What the user sees or can do now. */
+  text: string;
+  /** Markdown on the conditions, defaults, states and edge cases worth knowing; may be empty. */
+  details: string;
+  risk: ChangeCard['risk'];
+  /** The changed lines it comes from: the cards' units. */
+  evidence: Evidence[];
+}
+/** What the user will see: a description of all interface changes and the changes one by one. */
+export interface InterfaceOverview {
+  summary: string;
+  changes: InterfaceChange[];
+}
 export interface AnalysisResult extends ModelResult {
+  /** Described after the change cards when the review changes the user interface. */
+  interface?: InterfaceOverview;
   pendingDescriptions?: {
     id: string;
     title: string;

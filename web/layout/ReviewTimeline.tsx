@@ -151,31 +151,6 @@ export function ReviewTimeline({
           } as CSSProperties
         }
       >
-        <div className={styles.labels}>
-          {points.map((p, i) => (
-            <div key={p.id} data-selected={i === position || i === last}>
-              {i === last ? (
-                <strong title={marks[i]?.hint}>{label(i)}</strong>
-              ) : (
-                <button
-                  disabled={disabled}
-                  aria-pressed={i === position}
-                  title={[
-                    ...p.snapshots.map(
-                      (s) => `${s.repoName}: ${(i ? s.headSha : s.mergeBase).slice(0, 10)}`,
-                    ),
-                    marks[i]?.hint,
-                  ]
-                    .filter(Boolean)
-                    .join('\n')}
-                  onClick={() => choose(i)}
-                >
-                  {label(i)}
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
         <div
           className={styles.axis}
           ref={axis}
@@ -307,19 +282,44 @@ export function ReviewTimeline({
               ),
           )}
         </div>
+        {/* Only the dates are written; what each point is shows in its tooltip. */}
         <div className={styles.dates}>
-          {points.map((p) => (
-            <time key={p.id} dateTime={p.at}>
-              {Number.isFinite(Date.parse(p.at))
-                ? new Date(p.at).toLocaleString(getLanguage(), {
-                    day: '2-digit',
-                    month: 'short',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })
-                : '—'}
-            </time>
-          ))}
+          {points.map((p, i) => {
+            const date = Number.isFinite(Date.parse(p.at))
+              ? new Date(p.at).toLocaleString(getLanguage(), {
+                  day: '2-digit',
+                  month: 'short',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : '—';
+            const hint = [
+              label(i),
+              ...p.snapshots.map(
+                (s) => `${s.repoName}: ${(i ? s.headSha : s.mergeBase).slice(0, 10)}`,
+              ),
+              marks[i]?.hint,
+            ]
+              .filter(Boolean)
+              .join('\n');
+            return i === last ? (
+              <time key={p.id} dateTime={p.at} title={hint} data-selected>
+                {date}
+              </time>
+            ) : (
+              <button
+                key={p.id}
+                disabled={disabled}
+                aria-pressed={i === position}
+                aria-label={`${label(i)}, ${date}`}
+                title={hint}
+                data-selected={i === position}
+                onClick={() => choose(i)}
+              >
+                <time dateTime={p.at}>{date}</time>
+              </button>
+            );
+          })}
         </div>
         <span className={styles.sr} aria-live="polite">
           {t('Comparison: {0} → {1}', label(position), label(last))}

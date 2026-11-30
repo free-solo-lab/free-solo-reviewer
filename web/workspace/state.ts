@@ -16,6 +16,7 @@ import {
 } from '../queries';
 import { isTab, tabs, type Tab } from './tabs';
 import { isTestPath } from '../../shared/test-coverage';
+import { isUiPath } from '../../shared/change-units';
 import { useTask } from './useTask';
 import { useLiveSession } from './useLiveSession';
 import { useDrafts } from './useDrafts';
@@ -77,7 +78,7 @@ export function useWorkspaceState() {
     comparisonFrom = params.get('from') ?? '',
     scenarioId = params.get('scenario') ?? '',
     contractId = params.get('contract') ?? '',
-    contractView = params.get('view') === 'swagger' ? 'swagger' : 'changes',
+    contractView = params.get('view') === 'swagger' ? 'swagger' : 'code',
     scenarioView: ItemView =
       params.get('view') === 'diagram'
         ? 'diagram'
@@ -94,7 +95,7 @@ export function useWorkspaceState() {
   const setRevisionId = (id: string) => setParam('version', id),
     setScenarioId = (id: string) => setParam('scenario', id),
     setContractId = (id: string) => setParam('contract', id),
-    setContractView = (view: 'changes' | 'swagger') =>
+    setContractView = (view: 'code' | 'swagger') =>
       setParam('view', view === 'swagger' ? view : ''),
     setScenarioView = (view: ItemView) => setParam('view', view === 'description' ? '' : view);
   // On start the app opens the review read last, or the newest one; a new review starts from
@@ -120,6 +121,34 @@ export function useWorkspaceState() {
       [...sessions].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
     navigate(`/sessions/${target.id}/overview`, { replace: true });
   }, [routeSessionId, sessionList.data]);
+  // The overview reopens on the scenario and view read last in this review, not on what changes.
+  const overviewOpened = useRef('');
+  const viewParam = params.get('view') ?? '';
+  useEffect(() => {
+    if (tab !== 'overview' || !routeSessionId) {
+      overviewOpened.current = '';
+      return;
+    }
+    const key = `overviewItem:${routeSessionId}`;
+    if (overviewOpened.current !== routeSessionId) {
+      overviewOpened.current = routeSessionId;
+      let saved: { scenario?: string; view?: string } | null = null;
+      try {
+        saved = JSON.parse(localStorage.getItem(key) ?? 'null');
+      } catch {}
+      // A link to a scenario wins over what was read last.
+      if (!scenarioId && saved?.scenario) {
+        const next = new URLSearchParams(window.location.search);
+        next.set('scenario', saved.scenario);
+        if (saved.view && !next.has('view')) next.set('view', saved.view);
+        navigate({ search: `?${next}` }, { replace: true });
+        return;
+      }
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify({ scenario: scenarioId, view: viewParam }));
+    } catch {}
+  }, [tab, routeSessionId, scenarioId, viewParam]);
   // Diagrams used to be a page of their own; old links open the same scenario on the overview.
   useEffect(() => {
     if (route?.params.tab !== 'sequence' || !routeSessionId) return;
@@ -419,20 +448,22 @@ export function useWorkspaceState() {
     .filter(
       (id) =>
         id === tab ||
-        (id === 'contracts'
-          ? contracts.length > 0
-          : id === 'database'
-            ? changedPaths.some(
-                (path) => /\.sql$/i.test(path) || /(db\/changelog|liquibase|flyway)/i.test(path),
-              )
-            : id === 'comments'
-              ? drafts.some((draft) => draft.comments.length > 0) ||
-                !!(sessionData?.threadDiscussion ?? sessionData?.discussion)?.length
-              : id === 'tests'
-                ? // The test analysis covers JVM tests; frontend tests are only grouped in the tree.
-                  changedPaths.some((path) => isTestPath(path) && /\.(java|kt)$/.test(path)) ||
-                  !!result?.tests?.length
-                : true),
+        (id === 'interface'
+          ? changedPaths.some(isUiPath)
+          : id === 'contracts'
+            ? contracts.length > 0
+            : id === 'database'
+              ? changedPaths.some(
+                  (path) => /\.sql$/i.test(path) || /(db\/changelog|liquibase|flyway)/i.test(path),
+                )
+              : id === 'comments'
+                ? drafts.some((draft) => draft.comments.length > 0) ||
+                  !!(sessionData?.threadDiscussion ?? sessionData?.discussion)?.length
+                : id === 'tests'
+                  ? // The test analysis covers JVM tests; frontend tests are only grouped in the tree.
+                    changedPaths.some((path) => isTestPath(path) && /\.(java|kt)$/.test(path)) ||
+                    !!result?.tests?.length
+                  : true),
     );
   const canAnalyze = sessionData && liveRun?.state !== 'running' && liveRun?.state !== 'complete';
   const prLabel = session?.snapshots

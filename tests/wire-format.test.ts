@@ -143,6 +143,54 @@ describe('compact model answers', () => {
     expect(decoded.database[1].query?.evidence).toEqual({ ...method, startLine: 50, endLine: 50 });
     expect(decoded.gaps).toEqual([]);
   });
+
+  it('turns a hand-over ref into the id of the receiving entry', () => {
+    const step = (next: string) => ({
+      edge: '',
+      description: '',
+      from: 'repo-1',
+      to: 'repo-2',
+      label: 'Sender.send -> Handler.handle',
+      kind: 'event',
+      change: 'unchanged',
+      branch: '',
+      evidence: ['F1:4'],
+      next,
+    });
+    const decoded = decodeModelResult(
+      fromWire(
+        {
+          summary: '',
+          findings: [],
+          scenarios: [
+            {
+              // Named by the short ref of its own entry instead of the entry's id.
+              id: 'R2',
+              title: 'Publish',
+              summary: '',
+              confidence: 'extracted',
+              evidence: [],
+              services: ['repo-1'],
+              steps: [step('R2'), step(''), step('R9')],
+            },
+          ],
+          database: [],
+          gaps: [],
+          followUp: null,
+        },
+        { ...refs, roots: new Map([['R2', 'payments-uuid:head:src/Pay.kt:handle:fun handle()']]) },
+      ),
+    );
+    expect(decoded.scenarios[0].steps.map((item) => item.next)).toEqual([
+      'payments-uuid:head:src/Pay.kt:handle:fun handle()',
+      undefined,
+      undefined,
+    ]);
+    expect(decoded.scenarios[0].id).toBe('payments-uuid:head:src/Pay.kt:handle:fun handle()');
+    expect(decoded.scenarios[0].steps[0].id).toBe(
+      'payments-uuid:head:src/Pay.kt:handle:fun handle().1',
+    );
+  });
 });
 
 describe('local test outline', () => {

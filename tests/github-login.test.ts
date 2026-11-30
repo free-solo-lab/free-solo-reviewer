@@ -54,6 +54,19 @@ describe('adding a GitHub account from the app', () => {
     await vi.waitFor(() => expect(login.status()).toEqual({ state: 'done', login: 'octodev91' }));
     expect(value.switchAccount).toHaveBeenCalledWith('octo-work');
   });
+  it('reads the device code in the format of newer gh versions', async () => {
+    const { child, value } = tools([{ active: null, accounts: [] }]);
+    const started = new GitHubLogin(value).start();
+    await vi.waitFor(() => expect(value.args).toBeDefined());
+    child.stderr.write(
+      '\n! One-time code (EF56-GH78) copied to clipboard\nOpen this URL to continue in your web browser: https://github.com/login/device\n',
+    );
+    expect(await started).toEqual({
+      state: 'waiting',
+      code: 'EF56-GH78',
+      url: 'https://github.com/login/device',
+    });
+  });
   it('reports a login that gh did not complete and can be cancelled', async () => {
     const { child, value } = tools([{ active: null, accounts: [] }]);
     const login = new GitHubLogin(value);
@@ -72,6 +85,22 @@ describe('adding a GitHub account from the app', () => {
     again.cancel();
     expect(next.child.kill).toHaveBeenCalled();
     expect(again.status()).toEqual({ state: 'idle' });
+  });
+  it('shows what gh printed when its code cannot be read, with codes masked', async () => {
+    vi.useFakeTimers();
+    try {
+      const { child, value } = tools([{ active: null, accounts: [] }]);
+      const failed = new GitHubLogin(value).start().catch((error: Error) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      child.stderr.write('\n! Your code is \x1b[1mWX12-YZ34\x1b[0m, press Enter\n');
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(((await failed) as Error).message).toBe(
+        'Не удалось начать вход в GitHub: gh не выдал код входа. Последняя строка его вывода: ! Your code is ••••-••••, press Enter',
+      );
+      expect(child.kill).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('explains when gh exits before giving a code', async () => {
     const { child, value } = tools([{ active: null, accounts: [] }]);

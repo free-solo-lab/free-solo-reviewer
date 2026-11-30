@@ -30,7 +30,11 @@ export function sequenceActivations(steps: Step[]): SequenceActivation[] {
   const closeAbove = (lane: string, end: number, returned = false) => {
     while (stack.length && stack.at(-1)!.lane !== lane) {
       const frame = stack.pop()!;
-      result.push({ ...frame, end: Math.max(frame.start, end), returned });
+      result.push({
+        ...frame,
+        end: Math.max(frame.start, end),
+        returned: frame.returned || returned,
+      });
       returned = false; // only the innermost call is the one that returned
     }
   };
@@ -39,14 +43,17 @@ export function sequenceActivations(steps: Step[]): SequenceActivation[] {
       if (stack.some((frame) => frame.lane === step.to)) closeAbove(step.to, i, true);
       return;
     }
-    if (stack.some((frame) => frame.lane === step.from)) closeAbove(step.from, i - 1);
+    const previous = steps[i - 1];
+    const receivesEvent = previous?.kind === 'event' && previous.to === step.from;
+    if (!receivesEvent && stack.some((frame) => frame.lane === step.from))
+      closeAbove(step.from, i - 1);
     else {
       closeAbove('', i - 1);
       const entry = !result.length && !i;
       stack.push({
         lane: step.from,
         caller: '',
-        start: entry ? -1 : i,
+        start: entry ? -1 : receivesEvent ? i - 1 : i,
         end: i,
         depth: 0,
         returned: !entry, // a new chain without an entry arrow has no caller to answer
@@ -54,7 +61,12 @@ export function sequenceActivations(steps: Step[]): SequenceActivation[] {
       });
     }
     stack.at(-1)!.calls++;
-    if (step.kind === 'event') return;
+    if (step.kind === 'event') {
+      const next = steps[i + 1];
+      // The linked consumer represents delivery. Finish the producer's calls above that row.
+      if (i > 0 && next?.kind !== 'return' && next?.from === step.to) closeAbove('', i - 1);
+      return;
+    }
     const frame = {
       lane: step.to,
       caller: step.from,

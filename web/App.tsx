@@ -9,6 +9,8 @@ import { Setup, SqlQueryDrawer } from './components';
 import { WorkspaceContext, useWorkspaceState } from './workspace/state';
 import type { Tab } from './workspace/tabs';
 import { Sidebar } from './layout/Sidebar';
+import { MenuResizer } from './layout/MenuResizer';
+import { MenuCollapse } from './layout/MenuCollapse';
 import { Topbar } from './layout/Topbar';
 import { Notices } from './layout/Notices';
 import { Toasts } from './layout/Toasts';
@@ -16,6 +18,7 @@ import { WelcomePage } from './pages/WelcomePage';
 import { ReviewRequestsPage } from './pages/ReviewRequestsPage';
 import { AnalysisErrorPanel } from './pages/AnalysisErrorPanel';
 import { OverviewPage } from './pages/OverviewPage';
+import { InterfacePage } from './pages/InterfacePage';
 import { ContractsPage } from './pages/ContractsPage';
 import { DatabasePage } from './pages/DatabasePage';
 import { TestsPage } from './pages/TestsPage';
@@ -35,6 +38,7 @@ import { reviewSnapshotId } from '../shared/review-timeline';
 
 const pages: Record<Tab, () => ReactNode> = {
   overview: OverviewPage,
+  interface: InterfacePage,
   contracts: ContractsPage,
   database: DatabasePage,
   tests: TestsPage,
@@ -44,6 +48,7 @@ const pages: Record<Tab, () => ReactNode> = {
 /** Pages with their own side menu fill the window instead of scrolling as a document. */
 const workspacePages: Partial<Record<Tab, string>> = {
   overview: 'overview-workspace-page',
+  interface: 'interface-workspace-page',
   contracts: 'contracts-workspace-page',
   database: 'database-workspace-page',
   tests: 'tests-workspace-page',
@@ -92,6 +97,8 @@ export function App() {
       <div className="app-shell">
         <CodeSearch />
         <Sidebar />
+        <MenuResizer />
+        <MenuCollapse />
         <main
           className={
             settings || requests
@@ -185,7 +192,7 @@ export function App() {
             }}
           />
         )}
-        {source && tab !== 'review' && tab !== 'contracts' && <SourceDrawer />}
+        {source && tab !== 'review' && <SourceDrawer />}
         {preview && session && <PublishReviewDialog />}
         {workspace.draftDialog && <ReviewDialog />}
       </div>

@@ -29,7 +29,8 @@
   --radius-md: 8px;
   --radius-lg: 12px;
   --sidebar-w: 232px;
-  --menu-w: 256px;
+  /* The section menu: the width the user dragged it to, never crowding out the page. */
+  --menu-w: max(200px, min(var(--menu-chosen, 512px), calc(100vw - var(--sidebar-w) - 360px)));
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
   --shadow-card-hover: 0 8px 20px -8px rgba(0, 0, 0, 0.18);
 }
@@ -626,6 +627,13 @@ nav {
   color: #9d8e64;
   padding: 10px 14px;
 }
+/* In the menu the analysis gaps are flat text like the rest of it. */
+.overview-summary .gaps.panel {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
 .gaps summary {
   font-weight: 650;
   cursor: pointer;
@@ -641,6 +649,19 @@ nav {
   line-height: 1.6;
   margin-top: 5px;
   overflow-wrap: anywhere;
+}
+.gaps-parsed > details {
+  margin-top: 2px;
+}
+.gaps-parsed > details > summary {
+  width: fit-content;
+  font-weight: 500;
+}
+.gaps-parsed code {
+  font-size: 11px;
+}
+.gaps-parsed small {
+  color: var(--muted);
 }
 .sequence-scroll {
   overflow: auto;
@@ -1403,7 +1424,7 @@ nav {
 @media (max-width: 1100px) {
   :root {
     --sidebar-w: 200px;
-    --menu-w: 232px;
+    --menu-w: max(200px, min(var(--menu-chosen, 464px), calc(100vw - var(--sidebar-w) - 360px)));
   }
   .content {
     padding: 25px 24px;
@@ -1414,6 +1435,10 @@ nav {
   .step-list {
     grid-template-columns: 1fr;
   }
+}
+/* The left menu collapsed to icons by its toggle. */
+:root[data-sidebar='collapsed'] {
+  --sidebar-w: 52px;
 }
 @media (max-width: 760px) {
   :root {
@@ -2225,6 +2250,116 @@ main.secondary-menu-page:not(:has(.secondary-menu)) {
   border-right: 1px solid var(--border);
   padding: 12px 8px 10px;
 }
+/* The section menu hidden to a strip: the page takes the room, the strip brings it back. */
+:root[data-menu='collapsed'] {
+  --menu-w: 40px;
+}
+:root[data-menu='collapsed'] .secondary-menu > *,
+:root[data-menu='collapsed'] .menu-resizer {
+  display: none;
+}
+.menu-hide {
+  position: fixed;
+  top: 12px;
+  left: calc(var(--sidebar-w) + var(--menu-w) - 86px);
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+.menu-hide:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.menu-strip {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: var(--sidebar-w);
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: 40px;
+  padding: 18px 0;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: #f7f7f7;
+  color: var(--muted);
+}
+.menu-strip:hover {
+  background: #f0f0f0;
+  color: var(--text);
+}
+.menu-strip > span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.app-shell:not(:has(.secondary-menu)) .menu-hide,
+.app-shell:not(:has(.secondary-menu)) .menu-strip {
+  display: none;
+}
+@media (max-width: 760px) {
+  .menu-hide,
+  .menu-strip {
+    display: none;
+  }
+}
+/* The handle on the right edge of the section menu that changes its width. */
+.menu-resizer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--sidebar-w) + var(--menu-w) - 3px);
+  width: 6px;
+  z-index: 22;
+  cursor: col-resize;
+  touch-action: none;
+}
+.menu-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+.menu-resizer:hover::after,
+.menu-resizer:focus-visible::after,
+.menu-resizing .menu-resizer::after {
+  background: #416bc6;
+}
+.menu-resizer:focus-visible {
+  outline: none;
+}
+/* While dragging, the pointer keeps its shape and the page's text is not selected. */
+.menu-resizing,
+.menu-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+.app-shell:not(:has(.secondary-menu)) .menu-resizer {
+  display: none;
+}
+@media (max-width: 760px) {
+  .menu-resizer {
+    display: none;
+  }
+}
 /* Menu entries lay out their marker, name and counters in one row; lists refine the rest. */
 :where(.secondary-menu nav) button {
   display: flex;
@@ -2234,9 +2369,10 @@ main.secondary-menu-page:not(:has(.secondary-menu)) {
 }
 .tests-menu-heading {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px 8px 10px;
+  align-items: baseline;
+  gap: 8px;
+  /* The menu's "Hide" button sits at the right of this line. */
+  padding: 2px 84px 10px 8px;
 }
 .tests-menu-heading h2 {
   font-size: 14px;
@@ -2561,6 +2697,117 @@ main.secondary-menu-page:not(:has(.secondary-menu)) {
 .code-comment-card .markdown-body > :last-child {
   margin-bottom: 0;
 }
+/* Opens the generated SQL of a query method in the side panel. */
+.icon-button.sql-button,
+.sql-button-many {
+  width: 26px;
+  height: 26px;
+  color: #6b84d6;
+}
+.sql-button-menu {
+  position: relative;
+  display: inline-flex;
+}
+.sql-button-many {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: auto;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+.sql-button-many:hover,
+.icon-button.sql-button:hover {
+  background: var(--hover);
+  color: #4a63b8;
+}
+.sql-button-many small {
+  font-size: 10.5px;
+  font-weight: 650;
+}
+.sql-button-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: grid;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.25);
+}
+.sql-button-list button {
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 12px;
+}
+.sql-button-list button:hover {
+  background: var(--hover);
+}
+/* A question to Codex under its code: an explanation for the reviewer, never sent anywhere. */
+.code-question-card {
+  margin: 10px 0;
+  padding: 14px 18px;
+  border: 1px solid #cdd8ef;
+  border-left: 3px solid #6b84d6;
+  border-radius: 8px;
+  background: #fbfcff;
+  overflow-wrap: anywhere;
+}
+.code-question-card .code-comment-heading > small {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: #e8eefb;
+  color: #3f5fa8;
+  font-weight: 600;
+}
+.code-question-text {
+  margin: 0 0 10px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.code-question-answer {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.code-question-answer .markdown-body {
+  font-size: 12px;
+}
+.code-question-answer .markdown-body > :last-child {
+  margin-bottom: 0;
+}
+.code-question-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.code-question-status.failed {
+  color: var(--red);
+}
+.code-question-actions {
+  display: flex;
+  gap: 14px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.source-comment-error {
+  margin: 0;
+  color: var(--red);
+  font-size: 12px;
+}
 .review-file-tree {
   min-height: 0;
   flex: 1;
@@ -2714,6 +2961,12 @@ main.secondary-menu-page:not(:has(.secondary-menu)) {
   border-bottom: 1px solid var(--border);
   margin-bottom: 6px;
   border-radius: 0;
+}
+.file-tree-outside {
+  margin: 4px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
 }
 .file-tree-root-name {
   flex: 1;
@@ -3153,16 +3406,31 @@ button.schema-table.migration-context:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 24px;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 12px 6px 16px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
+/* A switch of views drawn as icons: square buttons, the names in their tooltips. */
+.view-switch-icons > button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  padding-inline: 0;
+}
+/* A title block in the bar shrinks before the controls do. */
+.overview-workspace-toolbar > :first-child {
+  min-width: 0;
+}
 .overview-workspace-toolbar h2 {
+  min-width: 0;
   margin: 0;
-  font-size: 15px;
-  overflow-wrap: anywhere;
+  /* As on the diagram, so switching between code and diagram keeps the title in place. */
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .overview-workspace-content {
   flex: 1;
@@ -3381,6 +3649,484 @@ button.schema-table.migration-context:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* An end-to-end scenario names every service it passes through; its title may take two lines. */
+.scenario-menu-list .menu-change-item:has(> .scenario-menu-services) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+/* A scenario in the menu: title and risk, its services, what changes and how much is viewed. */
+.scenario-menu-list .scenario-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+.scenario-menu-list .scenario-card:hover {
+  background: var(--hover);
+}
+.scenario-card-wrap {
+  position: relative;
+}
+.scenario-card-wrap + .scenario-card-wrap,
+.scenario-menu-description + .scenario-card-wrap {
+  margin-top: 6px;
+}
+/* The title opens the scenario; its click area stretches over the whole card. */
+.scenario-menu-list .scenario-card-open {
+  display: -webkit-box;
+  padding: 0;
+  border-radius: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text);
+}
+/* The whole card lights up on hover; the title itself keeps no background of its own. */
+.scenario-menu-list .scenario-card-open:hover,
+.scenario-menu-list .scenario-card-open:focus {
+  background: transparent;
+  color: var(--text);
+}
+/* The press effect of buttons would shrink the stretched click area under the pointer, and the
+   click would then land outside the button. */
+.scenario-card-open:active,
+.scenario-overview-row > button:active {
+  transform: none;
+}
+.scenario-card-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+.scenario-menu-list .scenario-card-open:focus-visible {
+  outline: none;
+}
+/* Keyboard focus tints the card like a hover instead of framing it. */
+.scenario-card:has(> .scenario-card-head > .scenario-card-open:focus-visible):not(.active) {
+  background: var(--hover);
+}
+/* The services and the viewed box share one row, quiet until the box is needed. */
+.scenario-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.scenario-card-meta > .scenario-menu-services {
+  flex: 1;
+  min-width: 0;
+}
+.scenario-card-viewed {
+  /* Above the title's click area, so a click on the box only marks the scenario. */
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+.scenario-card-viewed:hover {
+  color: var(--text-2);
+}
+.secondary-menu .scenario-card-viewed input {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  cursor: pointer;
+}
+/* The chosen row is a clean white on the grey menu; the dark theme lightens it instead. */
+.scenario-menu-list .scenario-card.active,
+.scenario-overview-row.active {
+  background: var(--paper);
+}
+:root[data-theme='dark'] .scenario-menu-list .scenario-card.active,
+:root[data-theme='dark'] .scenario-overview-row.active {
+  background: var(--selected);
+}
+.scenario-menu-list .scenario-card > .scenario-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.scenario-card-title {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  white-space: normal;
+}
+.scenario-menu-services > .review-revision-dot {
+  position: static;
+  display: inline-block;
+  margin: 0 7px 1px 0;
+  transform: none;
+  vertical-align: middle;
+}
+.scenario-risk {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--hover);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.scenario-risk.high {
+  background: #fbeeeb;
+  color: #b2442f;
+}
+.scenario-risk.medium {
+  background: #fbf4e4;
+  color: #946a12;
+}
+.scenario-risk.low {
+  background: var(--hover);
+}
+.scenario-menu-list .scenario-card > .scenario-card-progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  margin-top: 3px;
+  color: var(--muted);
+  font:
+    10.5px 'IBM Plex Mono',
+    monospace;
+}
+.scenario-card-progress.done {
+  color: #2f8a57;
+}
+.scenario-card-progress > .scenario-card-bar {
+  grid-column: 1 / -1;
+}
+.scenario-card-bar {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--hover);
+  overflow: hidden;
+}
+.scenario-card-bar > i {
+  display: block;
+  height: 100%;
+  background: #6b84d6;
+}
+.scenario-card-progress.done .scenario-card-bar {
+  display: none;
+}
+/* Search with a magnifier inside the field. */
+.menu-search {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+.menu-search > .icon {
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.secondary-menu .menu-search input {
+  max-width: none;
+  padding-left: 34px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: var(--hover);
+}
+.secondary-menu .menu-search input:focus {
+  border-color: var(--border);
+  background: var(--paper);
+}
+/* "What changes" and the low-risk filter share one row. */
+/* Flat like the rest of the menu: only the chosen row has a tint. */
+.scenario-overview-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+}
+.scenario-overview-row:hover {
+  background: var(--hover);
+}
+.scenario-menu-list .scenario-overview-row > button {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+}
+/* A click anywhere on the row opens or folds what changes; the filter box lies above it. */
+.scenario-overview-row > button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+.scenario-menu-list .scenario-overview-row > button:hover,
+.scenario-menu-list .scenario-overview-row > button:focus {
+  background: transparent;
+}
+.scenario-overview-row > button:focus-visible {
+  outline: none;
+}
+.scenario-overview-row:has(> button:focus-visible):not(.active) {
+  background: var(--hover);
+}
+.scenario-overview-row > label {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 12px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.secondary-menu .scenario-overview-row input {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+}
+
+/* The description of the selected scenario, under its card in the menu. */
+/* The open scenario: its card and its description in one panel. */
+/* The open scenario: its row is tinted, its description lies flat on the menu below it. */
+.scenario-card-wrap.open {
+  margin-bottom: 8px;
+}
+.scenario-menu-description {
+  padding: 12px 12px 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.scenario-brief p,
+.scenario-brief ul,
+.scenario-brief ol {
+  margin: 0 0 4px;
+}
+.scenario-brief-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 11.5px;
+}
+.scenario-brief-chain strong {
+  color: var(--text);
+  font:
+    600 11px 'IBM Plex Mono',
+    monospace;
+}
+.scenario-brief-chain > span {
+  display: contents;
+}
+.scenario-brief-via {
+  color: var(--muted);
+  font:
+    10.5px 'IBM Plex Mono',
+    monospace;
+}
+.scenario-brief-revision {
+  margin: 0 0 12px;
+  color: #775595;
+  font-size: 11.5px;
+}
+.scenario-brief-attention {
+  margin: 0 0 14px;
+}
+.scenario-brief-attention ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.scenario-brief-finding {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+}
+.scenario-brief-finding-title {
+  flex: 1;
+  min-width: 0;
+}
+/* The fold mark stands at the right edge and turns over when the remark is open. */
+.scenario-brief-finding > .icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.scenario-brief-finding[aria-expanded='true'] > .icon {
+  transform: rotate(180deg);
+}
+.scenario-brief-finding:hover > .scenario-brief-finding-title {
+  text-decoration: underline;
+}
+/* An opened remark: what it says and where in the code, under its title. */
+.scenario-brief-finding-body {
+  margin: 4px 0 8px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.scenario-brief-finding-body .markdown-body {
+  font-size: 12px;
+}
+.scenario-brief-finding-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-size: 11.5px;
+}
+.scenario-brief-finding-refs .text-button {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+}
+.scenario-brief-part.in-flow {
+  position: relative;
+  margin-bottom: 12px;
+}
+/* The parts of a flow hang on one line from step to step. */
+.scenario-brief-part.in-flow:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 22px;
+  bottom: -12px;
+  left: 8px;
+  width: 2px;
+  border-radius: 1px;
+  background: #8aa2d8;
+}
+.scenario-brief-part > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.scenario-brief-step {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--page);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.scenario-brief-title {
+  flex: 1;
+  min-width: 0;
+}
+.scenario-brief-title strong {
+  display: block;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.scenario-brief-title small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.scenario-brief-changed,
+.scenario-brief-revised {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #efe5f8;
+  color: #775595;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.scenario-brief-revised {
+  margin-left: 6px;
+}
+.scenario-brief-sections {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.scenario-brief-part.in-flow .scenario-brief-sections {
+  padding-left: 26px;
+}
+.scenario-brief-section dt {
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 650;
+}
+.scenario-brief-section dd {
+  margin: 0;
+  color: var(--text);
+}
+.scenario-brief-section.is-risks dt {
+  color: #a3542c;
+}
+.scenario-brief-section.quiet dt,
+.scenario-brief-section.quiet dd {
+  color: var(--muted);
+}
+.scenario-brief-section.revised dd {
+  padding-left: 8px;
+  border-left: 2px solid #ae8acb;
+}
+.scenario-brief-before {
+  margin: 8px 0 0 26px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.scenario-brief-before > summary {
+  cursor: pointer;
+}
+.scenario-brief-before .scenario-brief-sections {
+  margin-top: 6px;
+  padding-left: 0;
+}
+.scenario-menu-list .scenario-menu-services {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--muted);
+  font:
+    400 11px 'IBM Plex Mono',
+    monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .scenario-revision-note {
   background: #f5effb;
@@ -3394,22 +4140,6 @@ button.schema-table.migration-context:focus-visible {
   color: #775595;
   border: 0;
   font-size: inherit;
-}
-.scenario-revision-block {
-  border-left: 3px solid #ae8acb;
-  padding-left: 14px;
-  background: #f7f2fc;
-}
-.scenario-removed-calls {
-  padding: 12px 16px;
-  border-left: 3px solid #c28e80;
-  background: #fcf3ef;
-  font-size: 12px;
-  color: #965f51;
-}
-.scenario-before-description {
-  margin-top: 16px;
-  font-size: 12px;
 }
 .sequence-step.review-step-modified .step-hit,
 .sequence-step.review-step-added .step-hit {
@@ -3731,4 +4461,198 @@ button.schema-table.migration-context:focus-visible {
   fill: var(--text-2);
   font-size: 11px;
   font-weight: 400;
+}
+/* The interface section: what the user sees change in one component, one line per part of it. */
+.scenario-menu-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ui-brief-text {
+  margin: 0 0 10px;
+  color: var(--text);
+}
+.ui-describe {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.ui-describe [role='alert'] {
+  margin: 0;
+  color: var(--red, #b3261e);
+  font-size: 12px;
+}
+/* Creating a pull request, in the review dialog's style: a heading with its close button, thin
+   rules between the parts, small labels and a footer with the action on the right. */
+.create-pr-modal {
+  display: flex;
+  flex-direction: column;
+  width: 740px;
+  padding: 16px 20px;
+}
+.create-pr-modal .section-heading h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.create-pr-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.create-pr-target select {
+  max-width: 220px;
+  font-size: 12px;
+}
+/* The branch reads like the rest of the line until it is focused to be renamed. */
+.create-pr-branch {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.create-pr-branch code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.create-pr-branch input {
+  flex: 0 1 320px;
+  min-width: 120px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11.5px;
+}
+.create-pr-branch input:focus {
+  background: var(--paper);
+}
+.create-pr-modal > .alert {
+  margin: 10px 0 0;
+}
+.create-pr-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.create-pr-files {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.create-pr-files > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  list-style: none;
+}
+.create-pr-files > summary::-webkit-details-marker {
+  display: none;
+}
+.create-pr-files > summary::before {
+  content: '▸';
+}
+.create-pr-files[open] > summary::before {
+  content: '▾';
+}
+.create-pr-files ul {
+  display: grid;
+  gap: 2px;
+  max-height: 180px;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.create-pr-files li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.create-pr-files li > code {
+  flex-shrink: 0;
+  font-size: 11.5px;
+}
+.create-pr-files li > small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+.create-pr-modal .field-label {
+  margin: 12px 0 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.create-pr-modal > input,
+.create-pr-modal > textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 12.5px;
+}
+.create-pr-modal > textarea {
+  min-height: 200px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.create-pr-body-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.create-pr-body-heading .view-switch {
+  margin-bottom: 4px;
+}
+.create-pr-preview {
+  min-height: 200px;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  font-size: 12.5px;
+}
+.create-pr-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+/* Who opens the pull request, on the left of the footer like the review's count. */
+.create-pr-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.create-pr-author select {
+  max-width: 200px;
+  font-size: 12px;
+}
+.create-pr-author strong {
+  color: var(--text);
+  font-weight: 500;
 }

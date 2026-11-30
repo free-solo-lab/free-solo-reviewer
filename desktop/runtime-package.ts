@@ -22,9 +22,15 @@ interface PackageLock {
 
 // These are loaded with createRequire/require.resolve, outside esbuild's import graph.
 const dynamicDependencies = ['node-pty', 'tree-sitter-wasms', '@openai/codex'];
-const grammarFiles = ['tree-sitter-java.wasm', 'tree-sitter-kotlin.wasm'];
+const grammarFiles = ['tree-sitter-java.wasm'];
+// Kotlin comes from a newer grammar that knows trailing commas. Its npm package also pulls a native
+// binding and build tools, so only the compiled grammar is copied into the runtime.
+const kotlinGrammar = {
+  name: '@tree-sitter-grammars/tree-sitter-kotlin',
+  files: ['LICENSE', 'tree-sitter-kotlin.wasm'],
+};
 // Bump when expanding retained assets, so an already-pruned cache is reinstalled.
-const packagingRevision = 'runtime-2';
+const packagingRevision = 'runtime-3';
 
 type LockedPackage = PackageLock['packages'][string] & {
   dependencies?: Record<string, string>;
@@ -122,10 +128,25 @@ export async function pruneRuntimeAssets(runtime: string, arch: string) {
   await chmod(join(prebuilds, nativeTarget, 'spawn-helper'), 0o755);
 }
 
+/** Copies the Kotlin grammar from the source checkout into the runtime packages. */
+export async function copyKotlinGrammar(source: string, runtime: string) {
+  const from = join(source, 'node_modules', kotlinGrammar.name);
+  const to = join(runtime, 'node_modules', kotlinGrammar.name);
+  const metadata = JSON.parse(await readFile(join(from, 'package.json'), 'utf8'));
+  await rm(to, { recursive: true, force: true });
+  await mkdir(to, { recursive: true });
+  await writeFile(
+    join(to, 'package.json'),
+    JSON.stringify({ name: metadata.name, version: metadata.version, license: metadata.license }),
+  );
+  for (const file of kotlinGrammar.files) await cp(join(from, file), join(to, file));
+}
+
 export async function installRuntimeDependencies(
   runtime: string,
   files: ReturnType<typeof runtimePackage>,
   arch: string,
+  source: string,
 ) {
   await mkdir(runtime, { recursive: true });
   const fingerprint = createHash('sha256')
@@ -149,6 +170,8 @@ export async function installRuntimeDependencies(
     );
   }
   await pruneRuntimeAssets(runtime, arch);
+  // Copied every time, so a grammar update reaches a reused dependency cache.
+  await copyKotlinGrammar(source, runtime);
   await writeFile(stamp, fingerprint);
 }
 

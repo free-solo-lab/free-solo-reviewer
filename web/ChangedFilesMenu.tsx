@@ -6,12 +6,30 @@ import {
   type FileTreeNode,
 } from '../shared/file-tree';
 import { fileReviewMarks, reviewFileKey, reviewMarkLabels } from '../shared/review-markers';
-import type { ReviewUpdate } from '../shared/model';
-import type { Snapshot } from '../shared/model';
+import type { ChangedFile, ReviewUpdate, Scenario, Snapshot } from '../shared/model';
+import { scenarioServices } from '../shared/source-service';
 import { fileExtension } from '../shared/viewed-files';
 import { isTestPath } from '../shared/test-coverage';
 import styles from './ChangedFilesMenu.module.css';
 import { t } from '../shared/i18n';
+
+type FileGrouping = 'scenarios' | 'services';
+/** How the project menu lists files; remembered in this browser. */
+function useFileGrouping() {
+  const [grouping, setGrouping] = useState<FileGrouping>(() => {
+    try {
+      if (localStorage.getItem('fileGrouping') === 'services') return 'services';
+    } catch {}
+    return 'scenarios';
+  });
+  const choose = (next: FileGrouping) => {
+    setGrouping(next);
+    try {
+      localStorage.setItem('fileGrouping', next);
+    } catch {}
+  };
+  return [grouping, choose] as const;
+}
 
 export function ChangedFilesMenu({
   snapshots,
@@ -26,7 +44,10 @@ export function ChangedFilesMenu({
   onLatest,
   showingPrevious,
   sinceReview = false,
+  scenarios = [],
 }: {
+  /** End-to-end scenarios: the files can be listed along them instead of by service. */
+  scenarios?: Scenario[];
   revisionChanges?: ReviewUpdate['changes'];
   /** The version shows what changed since the last review: "changed" means changed since then. */
   sinceReview?: boolean;
@@ -71,29 +92,72 @@ export function ChangedFilesMenu({
   );
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [closedRepos, setClosedRepos] = useState<Set<string>>(new Set());
+  const [grouping, setGrouping] = useFileGrouping();
+  const byScenario = grouping === 'scenarios' && scenarios.length > 0;
+  const listed = useMemo(
+    () =>
+      snapshots.map((item) => {
+        const allFiles = snapshotTreeFiles(item);
+        for (const file of revisionChanges?.find((change) => change.repoId === item.repoId)
+          ?.files ?? []) {
+          if (
+            file.status[0].toUpperCase() === 'D' &&
+            !allFiles.some((existing) => existing.path === file.path)
+          )
+            allFiles.push(file);
+        }
+        const files = allFiles.filter(
+          (file) =>
+            (!onlyChanged || isChanged(item.repoId, file)) &&
+            (!hideViewed || !isViewed(item, file.path)) &&
+            (extension === 'all' ||
+              fileExtension(file.path) === (extension === '__none__' ? '' : extension)) &&
+            `${item.repoName} ${file.path} ${file.oldPath ?? ''}`
+              .toLowerCase()
+              .includes(search.toLowerCase()),
+        );
+        return { snapshot: item, allFiles, files };
+      }),
+    [snapshots, search, onlyChanged, hideViewed, extension, isViewed, revisionChanges, sinceReview],
+  );
+  // Along a scenario: the files its steps go through, in the order they run.
+  const scenarioGroups = useMemo(() => {
+    if (!byScenario) return { groups: [], rest: new Map<string, ChangedFile[]>() };
+    const placed = new Set<string>();
+    const groups = scenarios
+      .map((scenario) => {
+        const seen = new Set<string>();
+        const files: { owner: Snapshot; file: ChangedFile }[] = [];
+        for (const ref of [
+          ...scenario.steps.flatMap((step) => step.evidence),
+          ...scenario.evidence,
+        ]) {
+          const entry = listed.find((item) => item.snapshot.repoId === ref.repoId);
+          const file = entry?.files.find((item) =>
+            ref.side === 'base' ? (item.oldPath ?? item.path) === ref.path : item.path === ref.path,
+          );
+          const key = entry && file && `${entry.snapshot.id}:${file.path}`;
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          placed.add(key);
+          files.push({ owner: entry.snapshot, file });
+        }
+        return { scenario, files };
+      })
+      .filter((group) => group.files.length);
+    const rest = new Map(
+      listed.map(({ snapshot: item, files }) => [
+        item.id,
+        files.filter((file) => !placed.has(`${item.id}:${file.path}`)),
+      ]),
+    );
+    return { groups, rest };
+  }, [byScenario, scenarios, listed]);
   const roots = useMemo(
     () =>
-      snapshots
-        .map((item) => {
-          const allFiles = snapshotTreeFiles(item);
-          for (const file of revisionChanges?.find((change) => change.repoId === item.repoId)
-            ?.files ?? []) {
-            if (
-              file.status[0].toUpperCase() === 'D' &&
-              !allFiles.some((existing) => existing.path === file.path)
-            )
-              allFiles.push(file);
-          }
-          const files = allFiles.filter(
-            (file) =>
-              (!onlyChanged || isChanged(item.repoId, file)) &&
-              (!hideViewed || !isViewed(item, file.path)) &&
-              (extension === 'all' ||
-                fileExtension(file.path) === (extension === '__none__' ? '' : extension)) &&
-              `${item.repoName} ${file.path} ${file.oldPath ?? ''}`
-                .toLowerCase()
-                .includes(search.toLowerCase()),
-          );
+      listed
+        .map(({ snapshot: item, allFiles, files: shown }) => {
+          const files = byScenario ? (scenarioGroups.rest.get(item.id) ?? []) : shown;
           // Tests get their own group below the working code of the service.
           const tests = files.filter((file) => isTestPath(file.path));
           return {
@@ -106,8 +170,15 @@ export function ChangedFilesMenu({
           };
         })
         .filter((root) => root.tree.length || root.tests.length),
-    [snapshots, search, onlyChanged, hideViewed, extension, isViewed, revisionChanges, sinceReview],
+    [listed, byScenario, scenarioGroups],
   );
+  const toggleSection = (id: string) =>
+    setClosedRepos((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const toggle = (path: string) =>
     setCollapsed((previous) => {
       const next = new Set(previous);
@@ -261,6 +332,16 @@ export function ChangedFilesMenu({
             />
             {t('Not viewed')}
           </label>
+          {scenarios.length > 0 && (
+            <select
+              aria-label={t('Group files')}
+              value={grouping}
+              onChange={(event) => setGrouping(event.target.value as FileGrouping)}
+            >
+              <option value="scenarios">{t('By scenario')}</option>
+              <option value="services">{t('By service')}</option>
+            </select>
+          )}
           <select
             aria-label={t('File type')}
             value={extension}
@@ -291,6 +372,47 @@ export function ChangedFilesMenu({
         </div>
       )}
       <nav className="review-file-tree" aria-label={t('Services, protocols and files')}>
+        {scenarioGroups.groups.map(({ scenario, files }) => {
+          const id = `scenario:${scenario.id}`;
+          const services = scenarioServices(snapshots, scenario).map((service) => service.name);
+          // Consecutive files of one repository share a list, keeping the order of the flow.
+          const runs: { owner: Snapshot; nodes: FileTreeNode[] }[] = [];
+          for (const { owner, file } of files) {
+            const node = {
+              name: file.path.split('/').pop()!,
+              path: file.path,
+              children: [],
+              count: 1,
+              file,
+            };
+            if (runs.at(-1)?.owner === owner) runs.at(-1)!.nodes.push(node);
+            else runs.push({ owner, nodes: [node] });
+          }
+          return (
+            <section className="file-tree-repository" key={id}>
+              <button
+                className="file-tree-root"
+                aria-expanded={!closedRepos.has(id)}
+                onClick={() => toggleSection(id)}
+                title={[scenario.title, services.join(' → ')].filter(Boolean).join('\n')}
+              >
+                <span aria-hidden="true">{closedRepos.has(id) ? '▸' : '▾'}</span>
+                <span className="file-tree-root-name">
+                  <strong>{scenario.title}</strong>
+                  {services.length > 0 && <small>{services.join(' → ')}</small>}
+                </span>
+                <small>{files.length}</small>
+              </button>
+              {!closedRepos.has(id) &&
+                runs.map((run, i) => (
+                  <React.Fragment key={i}>{renderNodes(run.nodes, run.owner)}</React.Fragment>
+                ))}
+            </section>
+          );
+        })}
+        {byScenario && roots.length > 0 && (
+          <h3 className="file-tree-outside">{t('Outside the scenarios')}</h3>
+        )}
         {roots.map(({ snapshot: owner, total, tree, tests, testCount, changedTests }) => (
           <section className="file-tree-repository" key={owner.id}>
             <button
@@ -362,7 +484,7 @@ export function ChangedFilesMenu({
             )}
           </section>
         ))}
-        {!roots.length && (
+        {!roots.length && !scenarioGroups.groups.length && (
           <p className="tests-menu-empty">
             {search || hideViewed || extension !== 'all'
               ? t('No files match the filters')

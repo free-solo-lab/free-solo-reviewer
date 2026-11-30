@@ -208,3 +208,29 @@
 .renameForm input {
   width: min(360px, 45vw);
 }
+
+/* The bar of the review versions; hidden while it has neither versions nor page controls. */
+.versions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  background: var(--paper);
+}
+.versions:not(:has(> :not(.pageActions))):has(> .pageActions:empty) {
+  display: none;
+}
+.pageActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding: 4px 0;
+  flex-shrink: 0;
+}
+.pageActions:empty {
+  display: none;
+}

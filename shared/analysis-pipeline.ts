@@ -45,7 +45,11 @@ export const analysisPipeline: PipelineStage[] = [
       'Short cards of what each changed method or file does, from small diffs only, without access to the code.',
     runs: 'codex',
     step: 'changes',
-    prompts: [{ id: 'changes' }, { id: 'changesUi', when: 'when user interface code changed' }],
+    prompts: [
+      { id: 'changes' },
+      { id: 'changesUi', when: 'when user interface code changed' },
+      { id: 'interface', when: 'when user interface code changed' },
+    ],
   },
   {
     id: 'review',
@@ -89,3 +93,5 @@ export const analysisPipeline: PipelineStage[] = [
 ];
 /** Put before a stage's request when it resumes after an interruption. */
 export const CONTINUATION_PROMPT: PromptId = 'continuation';
+/** Sent outside the analysis, when the reviewer asks Codex about selected code. */
+export const QUESTION_PROMPT: PromptId = 'codeQuestion';

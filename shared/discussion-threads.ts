@@ -75,13 +75,23 @@ export function sourceDiscussions(
             comment.evidence?.repoId === root.repoId &&
             comment.evidence.path === location.path &&
             comment.evidence.side === location.side &&
-            (comment.evidence.endLine === location.originalLine ||
-              comment.evidence.endLine === location.line),
+            // A comment on several lines may have reached GitHub on its first line only.
+            [comment.evidence.endLine, comment.evidence.startLine].some(
+              (line) => line === location.originalLine || line === location.line,
+            ),
         );
       const matching = [...new Map(candidates.map((comment) => [comment.id, comment])).values()];
+      const selection = matching.length === 1 ? matching[0].evidence : undefined;
       return {
         root,
-        evidence,
+        // The thread stands under the lines the reviewer selected, when they are in the same place.
+        evidence:
+          evidence &&
+          selection &&
+          selection.side === evidence.side &&
+          (selection.startLine === evidence.endLine || selection.endLine === evidence.endLine)
+            ? { ...evidence, startLine: selection.startLine, endLine: selection.endLine }
+            : evidence,
         localCommentId: matching.length === 1 ? matching[0].id : undefined,
         replies: local
           .filter((comment) => comment.id !== root.id && rootOf(comment).id === root.id)

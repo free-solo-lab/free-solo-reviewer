@@ -1,3 +1,6 @@
+import { SqlButton } from './workspace/SqlButton';
+import { parserGapPath } from '../shared/parser-gaps';
+import { isQueryMethod } from '../shared/sql-coverage';
 import { stepDescription } from '../shared/step-description';
 import React, { lazy, Suspense, useState, useRef, useEffect, useMemo } from 'react';
 import type {
@@ -26,7 +29,13 @@ import { sourceMethodRows } from '../shared/source-methods';
 import type { CodeComparison } from '../shared/code-comparison';
 import { sourceDiffRows, reviewDiffRows, type SourceDiffRow } from '../shared/source-diff';
 import type { MethodLink } from '../shared/code-navigation';
-import { sequenceParticipantLayout, type SequenceParticipant } from '../shared/sequence-view';
+import { participantLines } from './sequence-text';
+import {
+  SEQUENCE_BOX,
+  SEQUENCE_COLUMN,
+  sequenceParticipantLayout,
+  type SequenceParticipant,
+} from '../shared/sequence-view';
 import { sequenceMethod } from '../shared/sequence-method';
 import {
   sequenceActivations,
@@ -39,6 +48,7 @@ import { sequenceLayout, type TransactionRegion } from '../shared/transactions';
 import { api } from './api';
 import { GitHubAccountPicker } from './GitHubAccountPicker';
 import { LocalBasePicker } from './LocalBasePicker';
+import { suggestedReviewTitle } from './review-title';
 import { chooseRepositoryDirectory } from './platform';
 import { CodeTokens, CodeBlock } from './Code';
 import { SequenceCanvas } from './SequenceCanvas';
@@ -48,18 +58,23 @@ import { visibleText } from './workspace/editable-code';
 import { codeLineChunks } from '../shared/code-edits';
 import { sourceChangeBlocks, nextSourceChange } from '../shared/source-changes';
 import {
+  contextFolds,
   expandFold,
+  outsideFolds,
   foldActions,
   hiddenRange,
-  sourceFolds,
+  type CodeContext,
   type FoldReveal,
   type SourceFold,
 } from '../shared/source-folds';
+import { useCodeContext } from './code-context';
 import { scopedSourceRows } from '../shared/scenario-code';
 import { errorMessage } from '../shared/errors';
 import { Icon, IconButton } from './icons';
 import { Dialog, DialogClose, DialogTitle } from './ui/Dialog';
+import { ViewSwitch } from './ui/ViewSwitch';
 import { plural, t } from '../shared/i18n';
+import { isTestPath } from '../shared/test-coverage';
 // Swagger and its 180 KB stylesheet load only when a contract is opened.
 const Swagger = lazy(() =>
   Promise.all([import('swagger-ui-react'), import('swagger-ui-react/swagger-ui.css')]).then(
@@ -80,19 +95,57 @@ export function Empty({ title, children }: { title: string; children?: React.Rea
   );
 }
 
+/**
+ * What the analysis could not establish. The local parser's notes on files it read only in part
+ * are one line apart from the analysis's own gaps: each file once, tests counted separately.
+ */
 export function Gaps({ gaps }: { gaps: string[] }) {
-  return gaps.length > 0 ? (
+  const { notes, parsed } = splitGaps(gaps);
+  const code = parsed.filter((path) => !isTestPath(path));
+  const count = notes.length + (parsed.length ? 1 : 0);
+  return count > 0 ? (
     <details className="gaps panel">
       <summary>
-        {t('△ Unknowns and limitations')} <span>{gaps.length}</span>
+        {t('△ Unknowns and limitations')} <span>{count}</span>
       </summary>
       <ul>
-        {gaps.map((g, i) => (
+        {notes.map((g, i) => (
           <li key={i}>{g}</li>
         ))}
+        {parsed.length > 0 && (
+          <li className="gaps-parsed">
+            {t(
+              'The local parser read {0} only in part ({1} of them tests): code links and diagram steps inside them may be missing.',
+              plural(parsed.length, 'file', 'files'),
+              parsed.length - code.length,
+            )}
+            <details>
+              <summary>{t('Files')}</summary>
+              <ul>
+                {[...code, ...parsed.filter((path) => isTestPath(path))].map((path) => (
+                  <li key={path} title={path}>
+                    <code>{path.split('/').pop()}</code>
+                    {isTestPath(path) && <small> · {t('test')}</small>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </li>
+        )}
       </ul>
     </details>
   ) : null;
+}
+/** Parser notes "<path>: partial syntax parse", in any language they were written in, by path. */
+export function splitGaps(gaps: string[]) {
+  const parsed = new Set<string>();
+  const notes: string[] = [];
+  for (const gap of gaps) {
+    const path = parserGapPath(gap);
+    if (path !== undefined) parsed.add(path);
+    else if (!notes.includes(gap)) notes.push(gap);
+  }
+  return { notes, parsed: [...parsed] };
 }
 /** Whether GitHub can attach the comment to a changed line; otherwise it goes to the review body. */
 export function isInlineComment(snapshot: Snapshot, e: Evidence) {
@@ -113,8 +166,11 @@ export function commentLocation(snapshot: Snapshot, e: Evidence | null) {
 }
 /** Width of the activation bar on a lifeline. */
 const BAR = 10;
-/** Distance from a step's arrow to the answer that closes its bar, below the result models. */
-const ANSWER = 52;
+/** Line height of a step's label, and of the description and models under its arrow. */
+const LABEL_LINE = 14;
+const TEXT_LINE = 15;
+/** Distance between answers returning after the same step. */
+const ANSWER_LINE = 16;
 export function Sequence({
   scenario,
   name,
@@ -148,25 +204,48 @@ export function Sequence({
 }) {
   const services = participants?.map((p) => p.id) ?? serviceGroups(scenario).flat();
   const participantLayout = participants ? sequenceParticipantLayout(participants) : null;
-  const width = participantLayout?.width ?? Math.max(720, services.length * 240);
+  const width = participantLayout?.width ?? Math.max(600, services.length * SEQUENCE_COLUMN);
   const first = scenario.steps[0];
+  const headerHeight = participantLayout?.hasClasses ? 110 : 62;
   // The entry call gets a row of its own above the first step.
-  const top = participantLayout?.hasClasses ? 220 : participants ? 166 : 126;
-  const entryY = top - 20;
+  const entryY = headerHeight + 34;
   const activations = sequenceActivations(scenario.steps);
   const answers = sequenceReturns(activations);
-  const gaps: number[] = scenario.steps.map((s) => (stepDescription(s) ? 20 : 0));
-  for (const answer of answers)
-    gaps[answer.end] = Math.max(gaps[answer.end] ?? 0, answer.rank * 18);
-  const layout = sequenceLayout(scenario, transactions, top + (first ? 56 : 0), gaps);
+  // Each step takes the room its text needs: the label above the arrow, the description and
+  // the models below it, then the answers that return after it.
+  const methods = scenario.steps.map((s) => sequenceMethod(s, indexes, snapshots));
+  const labels = scenario.steps.map((s, i) =>
+    s.kind === 'database'
+      ? t(
+          '{0} · open query',
+          s.label.match(/\b(SELECT|INSERT|UPDATE|DELETE|MERGE)\b/i)?.[1]?.toUpperCase() ?? 'SQL',
+        )
+      : methods[i].label,
+  );
+  const labelLines = (i: number) =>
+    (`${i + 1}. ${labels[i]}`.match(/.{1,48}/g) ?? ['']).slice(0, 2);
+  const selfOffset = (i: number) => (scenario.steps[i].from === scenario.steps[i].to ? 20 : 0);
+  const textLines = (i: number) =>
+    (stepDescription(scenario.steps[i]) ? 1 : 0) +
+    (scenario.steps[i].kind === 'database'
+      ? 0
+      : (methods[i].inputs.length ? 1 : 0) + (methods[i].outputs.length ? 1 : 0));
+  const content = (i: number) =>
+    selfOffset(i) + (textLines(i) ? 16 + (textLines(i) - 1) * TEXT_LINE + 4 : 6);
+  const lastAnswer = (i: number) =>
+    Math.max(-1, ...answers.filter((answer) => answer.end === i).map((answer) => answer.rank));
+  const above = (i: number) => 21 + (labelLines(i).length - 1) * LABEL_LINE;
+  const below = (i: number) =>
+    content(i) + (lastAnswer(i) >= 0 ? 16 + lastAnswer(i) * ANSWER_LINE + 4 : 0);
+  const layout = sequenceLayout(scenario, transactions, entryY + 12, { above, below });
   // Answers come below the result models of their last step, the inner one first.
   const answerY = (end: number, rank: number) =>
-    layout.rows[end] + ANSWER + (stepDescription(scenario.steps[end]) ? 20 : 0) + rank * 18;
+    layout.rows[end] + content(end) + 16 + rank * ANSWER_LINE;
   const barBottom = (bar: SequenceActivation) => {
     const answer = answers.find(
       (item) => item.lane === bar.lane && item.start === bar.start && item.depth === bar.depth,
     );
-    return answer ? answerY(answer.end, answer.rank) : layout.rows[bar.end] + ANSWER - 12;
+    return answer ? answerY(answer.end, answer.rank) : layout.rows[bar.end] + content(bar.end);
   };
   const entry = first
     ? sequenceEntry(
@@ -177,13 +256,13 @@ export function Sequence({
     : null;
   const height = layout.height;
   const x = (id: string) =>
-    participantLayout?.positions.get(id)?.x ?? 110 + services.indexOf(id) * 240;
+    participantLayout?.positions.get(id)?.x ?? 85 + services.indexOf(id) * SEQUENCE_COLUMN;
   const participantNodes = (headerOnly: boolean) =>
     services.map((id) => {
       const participant = participants?.find((p) => p.id === id);
       const position = participantLayout?.positions.get(id);
       const headerY = position?.y ?? 12;
-      const headerWidth = position?.width ?? 190;
+      const headerWidth = position?.width ?? SEQUENCE_BOX;
       const hasChildren =
         participant?.kind === 'service' &&
         participants?.some((p) => p.owner === id && p.kind === 'class');
@@ -197,6 +276,9 @@ export function Sequence({
           ? () => onSelect([classSource])
           : undefined;
       const label = `${isToggle ? (isCollapsed ? '▸ ' : '▾ ') : ''}${name(id)}`;
+      // A service spanning its classes has room for its name on one line.
+      const lines = hasChildren ? [label] : participantLines(label);
+      const half = headerWidth / 2;
       return (
         <g
           key={id}
@@ -209,7 +291,7 @@ export function Sequence({
           }
         >
           {headerOnly && participant?.kind === 'class' && (
-            <line x1={x(id)} y1={58} x2={x(id)} y2={headerY} className="lifeline class-connector" />
+            <line x1={x(id)} y1={48} x2={x(id)} y2={headerY} className="lifeline class-connector" />
           )}
           {headerOnly && (
             <g
@@ -238,11 +320,9 @@ export function Sequence({
               }
             >
               {databaseOwner(id) ? (
-                <g className="database-participant" transform="translate(0, 6)">
-                  <path
-                    d={`M${x(id) - 95},22 C${x(id) - 95},1 ${x(id) + 95},1 ${x(id) + 95},22 V46 C${x(id) + 95},67 ${x(id) - 95},67 ${x(id) - 95},46 Z`}
-                  />
-                  <ellipse cx={x(id)} cy={22} rx={95} ry={16} />
+                <g className="database-participant">
+                  <path d={`M${x(id) - half},18 V42 A${half},7 0 0 0 ${x(id) + half},42 V18 Z`} />
+                  <ellipse cx={x(id)} cy={18} rx={half} ry={7} />
                 </g>
               ) : (
                 <rect
@@ -250,7 +330,7 @@ export function Sequence({
                   x={x(id) - headerWidth / 2}
                   y={12}
                   width={headerWidth}
-                  height={46}
+                  height={36}
                   rx={7}
                 />
               )}
@@ -261,22 +341,24 @@ export function Sequence({
                     ? t('{0} · open the whole class code', name(id))
                     : name(id)}
               </title>
-              <text x={x(id)} y={40} textAnchor="middle" className="participant-name">
-                {label
-                  .match(/.{1,29}/g)
-                  ?.slice(0, 2)
-                  .map((line, i) => (
-                    <tspan key={i} x={x(id)} dy={i ? 12 : 0}>
-                      {line}
-                    </tspan>
-                  ))}
+              <text
+                x={x(id)}
+                y={(databaseOwner(id) ? 38 : 34) - (lines.length - 1) * 6}
+                textAnchor="middle"
+                className="participant-name"
+              >
+                {lines.map((line, i) => (
+                  <tspan key={i} x={x(id)} dy={i ? 12 : 0}>
+                    {line}
+                  </tspan>
+                ))}
               </text>
             </g>
           )}
           {!headerOnly && (!hasChildren || hasServiceCalls) && (
             <line
               x1={x(id)}
-              y1={headerY + (databaseOwner(id) ? 56 : 46)}
+              y1={headerY + (databaseOwner(id) ? 37 : 36)}
               x2={x(id)}
               y2={height}
               className="lifeline"
@@ -291,7 +373,7 @@ export function Sequence({
       <SequenceCanvas
         width={width}
         height={Math.max(height, 230)}
-        headerHeight={participantLayout?.hasClasses ? 154 : 78}
+        headerHeight={headerHeight}
         header={participantNodes(true)}
         topInset={12}
       >
@@ -329,7 +411,7 @@ export function Sequence({
           {layout.frames.map((frame) => {
             const frameMembers = frame.boundaryParticipants;
             const columns = frameMembers.map(x);
-            const padding = Math.min(...columns) === Math.max(...columns) ? 90 : 26;
+            const padding = Math.min(...columns) === Math.max(...columns) ? 80 : 26;
             const left = Math.max(16, Math.min(...columns) - padding + frame.lane * 5);
             const right = Math.max(...columns) + padding - frame.lane * 5;
             const frameWidth = Math.max(90, right - left);
@@ -402,7 +484,7 @@ export function Sequence({
                 ? x(answer.caller) + Math.sign(x(answer.lane) - x(answer.caller)) * (BAR / 2)
                 : 18;
             const call = answer.start >= 0 ? scenario.steps[answer.start] : undefined;
-            const outputs = call ? sequenceMethod(call, indexes, snapshots).outputs : [];
+            const outputs = call ? methods[answer.start].outputs : [];
             return (
               <g key={`answer:${answer.lane}:${answer.start}`} className="sequence-return">
                 <line x1={from} x2={to} y1={y} y2={y} markerEnd="url(#answer)" />
@@ -457,11 +539,14 @@ export function Sequence({
             const self = s.from === s.to;
             // Arrows start and end at the edges of the activation bars, not at the dashed line.
             const side = Math.sign(x(s.to) - x(s.from)) * (BAR / 2);
-            const method = sequenceMethod(s, indexes, snapshots);
+            const method = methods[i];
             const purpose = stepDescription(s);
-            const captionOffset = purpose ? 20 : 0;
+            // Text under the arrow: the description first, then the models.
+            const textY = y + selfOffset(i) + 16;
+            const captionOffset = purpose ? TEXT_LINE : 0;
+            // A row holds one step, so its description may run past the ends of its arrow.
             const captionLimit = Math.max(
-              24,
+              40,
               Math.min(88, Math.floor((Math.abs(x(s.to) - x(s.from)) || 220) / 6) - 4),
             );
             const sql = s.kind === 'database';
@@ -476,13 +561,8 @@ export function Sequence({
               sql && onSqlSelect && sqlEvidence
                 ? onSqlSelect(sqlEvidence)
                 : onSelect(method.evidence ? [method.evidence] : s.evidence);
-            const label = sql
-              ? t(
-                  '{0} · open query',
-                  s.label.match(/\b(SELECT|INSERT|UPDATE|DELETE|MERGE)\b/i)?.[1]?.toUpperCase() ??
-                    'SQL',
-                )
-              : method.label;
+            const label = labels[i];
+            const caption = labelLines(i);
             return (
               <g
                 key={s.id}
@@ -498,9 +578,9 @@ export function Sequence({
                 <rect
                   className="step-hit"
                   x={Math.min(x(s.from), x(s.to)) - 12}
-                  y={y - 42}
+                  y={y - above(i)}
                   width={Math.max(Math.abs(x(s.to) - x(s.from)) + 24, 150)}
-                  height={96}
+                  height={above(i) + content(i)}
                 />
                 {self ? (
                   <path d={`M${x(s.from)},${y} h70 v20 h-70`} markerEnd="url(#arrow)" fill="none" />
@@ -516,27 +596,24 @@ export function Sequence({
                 <title>{purpose ? `${label} — ${purpose}` : label}</title>
                 <text
                   x={self ? x(s.from) + 12 : (x(s.from) + x(s.to)) / 2}
-                  y={y - 28}
+                  y={y - 10 - (caption.length - 1) * LABEL_LINE}
                   textAnchor={self ? 'start' : 'middle'}
                 >
-                  {`${i + 1}. ${label}`
-                    .match(/.{1,48}/g)
-                    ?.slice(0, 2)
-                    .map((line, n) => (
-                      <tspan
-                        key={n}
-                        x={self ? x(s.from) + 12 : (x(s.from) + x(s.to)) / 2}
-                        dy={n ? 14 : 0}
-                      >
-                        {line}
-                      </tspan>
-                    ))}
+                  {caption.map((line, n) => (
+                    <tspan
+                      key={n}
+                      x={self ? x(s.from) + 12 : (x(s.from) + x(s.to)) / 2}
+                      dy={n ? LABEL_LINE : 0}
+                    >
+                      {line}
+                    </tspan>
+                  ))}
                 </text>
                 {purpose && (
                   <text
                     className="sequence-purpose"
                     x={self ? x(s.from) + 12 : (x(s.from) + x(s.to)) / 2}
-                    y={y + (self ? 36 : 20)}
+                    y={textY}
                     textAnchor={self ? 'start' : 'middle'}
                   >
                     <title>{purpose}</title>
@@ -549,7 +626,7 @@ export function Sequence({
                   <text
                     className="sequence-models"
                     x={self ? x(s.from) + 12 : (x(s.from) + x(s.to)) / 2}
-                    y={y + (self ? 38 : 22) + captionOffset}
+                    y={textY + captionOffset}
                     textAnchor={self ? 'start' : 'middle'}
                   >
                     {[
@@ -561,7 +638,7 @@ export function Sequence({
                         <tspan
                           key={group.label}
                           x={self ? x(s.from) + 12 : (x(s.from) + x(s.to)) / 2}
-                          dy={n ? 16 : 0}
+                          dy={n ? TEXT_LINE : 0}
                         >
                           {group.label}:{' '}
                           {group.models.map((model, j) => (
@@ -607,16 +684,53 @@ export function Sequence({
     </div>
   );
 }
+/** How much unchanged code the diff shows around changes. */
+function CodeContextSwitch({
+  value,
+  onChange,
+}: {
+  value: CodeContext;
+  onChange: (value: CodeContext) => void;
+}) {
+  const options: [CodeContext, string, string][] = [
+    ['method', t('Method'), t('Show the whole changed method around each change')],
+    ['lines', t('3 lines'), t('Show three lines around each change')],
+    ['file', t('Whole file'), t('Show the whole file')],
+  ];
+  return (
+    <div
+      className="view-switch code-context-switch"
+      role="radiogroup"
+      aria-label={t('Context around changes')}
+    >
+      {options.map(([id, label, title]) => (
+        <button
+          key={id}
+          role="radio"
+          aria-checked={value === id}
+          title={title}
+          className={value === id ? 'active' : undefined}
+          onClick={() => onChange(id)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
 /** GitHub's hunk separator: the hidden range and the arrows that reveal it. */
 function SourceFoldRow({
   fold,
   reveal,
   rows,
+  editing,
   onOpen,
 }: {
   fold: SourceFold;
   reveal?: FoldReveal;
   rows: SourceDiffRow[];
+  /** Inside the editable code column the separator stays out of the text. */
+  editing?: boolean;
   onOpen: (action: 'up' | 'down' | 'all') => void;
 }) {
   const range = hiddenRange(fold, reveal)!;
@@ -629,7 +743,11 @@ function SourceFoldRow({
   };
   const icons = { up: 'foldUp', down: 'foldDown', all: 'unfold' } as const;
   return (
-    <div className="source-fold" data-fold-start={range.start}>
+    <div
+      className="source-fold"
+      data-fold-start={range.start}
+      contentEditable={editing ? false : undefined}
+    >
       <span className="source-fold-actions">
         {foldActions(fold, rows.length, reveal).map((action) => (
           <button
@@ -797,11 +915,19 @@ export function SourceCode({
   toolbarActions,
   changeNavigation = true,
   ranges,
+  strictRanges = false,
   autoScroll = true,
   deletableCommentIds,
+  annotations,
+  onSqlSelect,
 }: {
+  /** Opens the SQL of a query method in the side panel; its button sits on the method's bar. */
+  onSqlSelect?: (evidence: Evidence) => void;
   deletableCommentIds?: Set<string>;
+  /** More cards under a line, e.g. questions to Codex; their lines are never folded away. */
+  annotations?: { at: (line: Evidence) => React.ReactNode; has: (line: Evidence) => boolean };
   ranges?: Evidence[];
+  strictRanges?: boolean;
   autoScroll?: boolean;
   toolbarActions?: React.ReactNode;
   /** The bar of previous/next change; a scenario's code flow goes without it. */
@@ -843,11 +969,14 @@ export function SourceCode({
   const [collapsedMethods, setCollapsedMethods] = useState<Set<string>>(new Set());
   /** Unchanged code opened with the fold arrows, by the first row of each fold. */
   const [foldReveals, setFoldReveals] = useState<Map<number, FoldReveal>>(new Map());
+  const [codeContext, setCodeContext] = useCodeContext();
   useEffect(() => {
     setExpandedMethods(new Set());
     setCollapsedMethods(new Set());
     setFoldReveals(new Map());
   }, [evidence.repoId, evidence.side, evidence.path, visitId]);
+  // Folds start elsewhere in another context, so arrows opened in the old one do not carry over.
+  useEffect(() => setFoldReveals(new Map()), [codeContext]);
   const expandedTarget = useRef('');
   useEffect(() => {
     if (!autoScroll || evidence.startLine <= 1) return;
@@ -862,8 +991,9 @@ export function SourceCode({
     expandedTarget.current = key;
     setExpandedMethods((previous) => new Set(previous).add(target.key));
   }, [visitId, evidence.repoId, evidence.path, evidence.startLine, methods, autoScroll]);
+  // A scenario's code is marked viewed per file, on the file's heading; its methods stay open.
   const isCollapsed = (entry: MethodView) =>
-    !expandedMethods.has(entry.key) && (entry.viewed || collapsedMethods.has(entry.key));
+    !ranges && !expandedMethods.has(entry.key) && (entry.viewed || collapsedMethods.has(entry.key));
   const toggleMethod = (entry: MethodView) => {
     const collapsed = isCollapsed(entry);
     setExpandedMethods((previous) => {
@@ -997,9 +1127,23 @@ export function SourceCode({
           : sourceDiffRows(text, evidence, changedFile),
     [text, evidence.repoId, evidence.side, evidence.path, changedFile, comparison, !!inlineEditing],
   );
-  const rows = useMemo(() => scopedSourceRows(fullRows, ranges), [fullRows, ranges]);
+  // A scenario shows its methods; the rest of the file stays, folded behind expand arrows.
+  const exact = strictRanges && !inlineEditing;
+  const rows = useMemo(
+    () => (exact ? scopedSourceRows(fullRows, ranges, true) : fullRows),
+    [exact, fullRows, ranges],
+  );
+  const scoped = useMemo(
+    () => (ranges && !strictRanges ? new Set(scopedSourceRows(fullRows, ranges)) : null),
+    [fullRows, ranges, strictRanges],
+  );
   const originalChunks = useMemo(() => codeLineChunks(text), [text]);
-  const generation = useEditableCode(ref, inlineEditing);
+  /** Set once the folds are known below; the editor calls it before touching hidden lines. */
+  const revealLines = useRef<(lines: number[]) => void>(() => {});
+  const generation = useEditableCode(
+    ref,
+    inlineEditing && { ...inlineEditing, onReveal: (lines) => revealLines.current(lines) },
+  );
   const methodRows = useMemo(() => sourceMethodRows(rows, methods), [rows, methods]);
   /** Added and removed lines of each method, shown on its header like GitHub's file stats. */
   const methodStats = useMemo(() => {
@@ -1181,25 +1325,48 @@ export function SourceCode({
     row.evidence.path === activeSelection.path &&
     row.evidence.startLine >= activeSelection.startLine &&
     row.evidence.startLine <= activeSelection.endLine;
-  // Like GitHub, unchanged code far from the changes is folded behind expand arrows. Editing
-  // needs every line in place, and a scenario's method range is already short.
-  const folds =
-    inlineEditing || ranges
-      ? []
-      : sourceFolds(rows, (i) => {
-          const { row, method, methodStart } = methodRows[i];
-          return (
-            // A folded method already shows as its header alone; a changed one keeps its
-            // header with the "Viewed" box. Unchanged methods fold away with their headers.
-            (!!method && isCollapsed(method)) ||
-            (methodStart && !!method && methodStats.has(method.key)) ||
-            // A file opened as a whole points at its first line; that is not a target.
-            (evidence.startLine > 1 && isNavigationTarget(row)) ||
-            isSelected(row) ||
-            rowComments(row).length > 0 ||
-            rowDiscussions(row).length > 0
-          );
-        });
+  /** A current line changed in the working folder while editing here. */
+  const isEdited = (row: (typeof rows)[number]) =>
+    !!inlineEditing &&
+    row.native &&
+    !row.historical &&
+    row.evidence.side === 'head' &&
+    inlineEditing.chunks[row.evidence.startLine - 1] !== originalChunks[row.evidence.startLine - 1];
+  // Like GitHub, unchanged code far from the changes is folded behind expand arrows; the
+  // context setting keeps the whole changed method or the whole file instead. A scenario's
+  // method range is already short.
+  const folds = exact
+    ? []
+    : scoped
+      ? // Comments elsewhere in the file belong to other scenarios; they open with their code.
+        outsideFolds(
+          methodRows.map(
+            ({ row }) =>
+              scoped.has(row) ||
+              isEdited(row) ||
+              (!row.historical && !!annotations?.has(row.evidence)),
+          ),
+        )
+      : contextFolds(
+          methodRows.map(({ row, method }) => ({ kind: row.kind, method: method?.key })),
+          codeContext,
+          (i) => {
+            const { row, method, methodStart } = methodRows[i];
+            return (
+              // A folded method already shows as its header alone; a changed one keeps its
+              // header with the "Viewed" box. Unchanged methods fold away with their headers.
+              (!!method && isCollapsed(method)) ||
+              (methodStart && !!method && methodStats.has(method.key)) ||
+              // A file opened as a whole points at its first line; that is not a target.
+              (evidence.startLine > 1 && isNavigationTarget(row)) ||
+              isSelected(row) ||
+              isEdited(row) ||
+              (!row.historical && !!annotations?.has(row.evidence)) ||
+              rowComments(row).length > 0 ||
+              rowDiscussions(row).length > 0
+            );
+          },
+        );
   const hiddenRows = new Map<number, { fold: SourceFold; first: boolean }>();
   for (const fold of folds) {
     const range = hiddenRange(fold, foldReveals.get(fold.start));
@@ -1210,6 +1377,32 @@ export function SourceCode({
     setFoldReveals((previous) =>
       new Map(previous).set(fold.start, expandFold(fold, previous.get(fold.start), action)),
     );
+  // An edit across folded code or a collapsed method opens it rather than change unseen lines.
+  revealLines.current = (lines) => {
+    const wanted = new Set(lines);
+    const opened = new Map<number, SourceFold>();
+    const methodKeys = new Set<string>();
+    methodRows.forEach(({ row, method }, i) => {
+      if (!row.native || row.historical || row.evidence.side !== 'head') return;
+      if (!wanted.has(row.evidence.startLine)) return;
+      const hidden = hiddenRows.get(i);
+      if (hidden) opened.set(hidden.fold.start, hidden.fold);
+      if (method && isCollapsed(method)) methodKeys.add(method.key);
+    });
+    if (opened.size)
+      setFoldReveals((previous) => {
+        const next = new Map(previous);
+        for (const fold of opened.values())
+          next.set(fold.start, expandFold(fold, previous.get(fold.start), 'all'));
+        return next;
+      });
+    if (methodKeys.size) {
+      setExpandedMethods((previous) => new Set([...previous, ...methodKeys]));
+      setCollapsedMethods(
+        (previous) => new Set([...previous].filter((key) => !methodKeys.has(key))),
+      );
+    }
+  };
   useEffect(() => {
     if (!autoScroll) return;
     ref.current
@@ -1249,6 +1442,9 @@ export function SourceCode({
               onClick={() => jumpToChange(1)}
             />
           </div>
+          {!ranges && changeBlocks.length > 0 && (
+            <CodeContextSwitch value={codeContext} onChange={setCodeContext} />
+          )}
           {methodError && <span role="alert">{methodError}</span>}
           {toolbarActions && <div className="source-toolbar-actions">{toolbarActions}</div>}
         </div>
@@ -1359,6 +1555,7 @@ export function SourceCode({
                 fold={hidden.fold}
                 reveal={foldReveals.get(hidden.fold.start)}
                 rows={rows}
+                editing={!!inlineEditing}
                 onOpen={(action) => openFold(hidden.fold, action)}
               />
             ) : null;
@@ -1376,7 +1573,7 @@ export function SourceCode({
           const Annotations = inlineEditing ? NonEditable : React.Fragment;
           return (
             <React.Fragment key={i}>
-              {methodStart && methodEntry && (
+              {methodStart && methodEntry && !ranges && (
                 <div
                   contentEditable={inlineEditing ? false : undefined}
                   className={`source-method-toolbar ${methodEntry.viewed ? 'viewed' : ''}`}
@@ -1397,6 +1594,12 @@ export function SourceCode({
                       </span>
                     )}
                   </button>
+                  {onSqlSelect && (
+                    <SqlButton
+                      methods={isQueryMethod(methodEntry.method) ? [methodEntry.method] : []}
+                      onOpen={(method) => onSqlSelect(method.evidence)}
+                    />
+                  )}
                   <DiffStat {...(methodStats.get(methodEntry.key) ?? { added: 0, removed: 0 })} />
                   <label className="source-method-viewed">
                     <input
@@ -1537,6 +1740,7 @@ export function SourceCode({
                         (comparison ? new Set(comments.map((comment) => comment.id)) : undefined)
                       }
                     />
+                    {!row.historical && annotations?.at(row.evidence)}
                     {rowDiscussions(row).map((thread) => (
                       <DiscussionThread
                         key={`${thread.root.repoId}:${thread.root.id}`}
@@ -1585,14 +1789,15 @@ export function SwaggerView({ contract }: { contract: Contract }) {
     : null;
   return (
     <section className="swagger-panel">
-      <div className="segmented">
-        <button className={side === 'before' ? 'active' : ''} onClick={() => setSide('before')}>
-          {t('Before the change')}
-        </button>
-        <button className={side === 'after' ? 'active' : ''} onClick={() => setSide('after')}>
-          {t('After the change')}
-        </button>
-      </div>
+      <ViewSwitch
+        view={side}
+        onView={setSide}
+        label={t('Contract version')}
+        options={[
+          ['before', t('Before the change')],
+          ['after', t('After the change')],
+        ]}
+      />
       {safeSpec ? (
         <Suspense fallback={<p>{t('Opening the specification…')}</p>}>
           <Swagger
@@ -1635,6 +1840,16 @@ export function Setup({
     [error, setError] = useState('');
   const [mode, setMode] = useState<'pr' | 'local'>('pr');
   const [baseRefs, setBaseRefs] = useState<Record<string, string>>({});
+  // The chosen PR's title fills the review title until the user types their own.
+  const suggestedTitle = mode === 'pr' ? suggestedReviewTitle(repos, selection, prs) : '';
+  const lastSuggestedTitle = useRef('');
+  useEffect(() => {
+    const previous = lastSuggestedTitle.current;
+    lastSuggestedTitle.current = suggestedTitle;
+    setTitle((current) =>
+      current.trim() === '' || current === previous ? suggestedTitle : current,
+    );
+  }, [suggestedTitle]);
   async function work(label: string, fn: () => Promise<void>) {
     setLoading(label);
     setError('');
@@ -1867,7 +2082,8 @@ export function Setup({
                     : {}),
                 }));
               const s = await api<ReviewSession>('/sessions', 'POST', {
-                title: title.trim() || t('New review'),
+                // Empty: the server takes the PR title, even for a PR typed in by number.
+                title: title.trim(),
                 repositories,
               });
               try {

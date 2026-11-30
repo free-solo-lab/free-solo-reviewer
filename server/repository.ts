@@ -1,3 +1,4 @@
+import { parseHunkHeader } from '../shared/patch.js';
 import { realpath, mkdir, writeFile, lstat, readFile } from 'node:fs/promises';
 import { basename, join, resolve, relative, isAbsolute } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -514,12 +515,36 @@ export async function readSource(
 export function inlineLocation(
   snapshot: Snapshot,
   evidence: Evidence,
-): { path: string; line: number; side: 'LEFT' | 'RIGHT' } | null {
+): {
+  path: string;
+  line: number;
+  side: 'LEFT' | 'RIGHT';
+  start_line?: number;
+  start_side?: 'LEFT' | 'RIGHT';
+} | null {
   const file = snapshot.files.find((f) =>
     evidence.side === 'base' ? (f.oldPath ?? f.path) === evidence.path : f.path === evidence.path,
   );
   if (!file || evidence.repoId !== snapshot.repoId) return null;
-  const line = evidence.startLine;
-  if (!(evidence.side === 'head' ? file.addedLines : file.removedLines).includes(line)) return null;
-  return { path: file.path, line, side: evidence.side === 'head' ? 'RIGHT' : 'LEFT' };
+  const side = evidence.side === 'head' ? 'RIGHT' : 'LEFT';
+  // GitHub takes a comment on several lines when both ends are in one hunk of the diff.
+  const hunks = (file.patch ?? '')
+    .split('\n')
+    .map(parseHunkHeader)
+    .flatMap((hunk) =>
+      hunk
+        ? [
+            evidence.side === 'head'
+              ? [hunk.newStart, hunk.newStart + hunk.newCount - 1]
+              : [hunk.oldStart, hunk.oldStart + hunk.oldCount - 1],
+          ]
+        : [],
+    );
+  const hunkOf = (line: number) => hunks.findIndex(([from, to]) => line >= from && line <= to);
+  const { startLine, endLine } = evidence;
+  if (endLine > startLine && hunkOf(endLine) >= 0 && hunkOf(endLine) === hunkOf(startLine))
+    return { path: file.path, line: endLine, side, start_line: startLine, start_side: side };
+  if (!(evidence.side === 'head' ? file.addedLines : file.removedLines).includes(startLine))
+    return null;
+  return { path: file.path, line: startLine, side };
 }

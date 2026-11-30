@@ -2,7 +2,13 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { codeLineChunks, editableLineChunks, replaceCodeChunk } from '../shared/code-edits';
-import { indentRange, rangeText, replaceRange, step } from '../web/workspace/editable-code';
+import {
+  hiddenLines,
+  indentRange,
+  rangeText,
+  replaceRange,
+  step,
+} from '../web/workspace/editable-code';
 import { SourceCode } from '../web/components';
 
 describe('inline review edits', () => {
@@ -119,5 +125,52 @@ describe('inline review edits', () => {
     expect(html).not.toContain('+ Добавлено');
     expect(html).not.toContain('Потяни за номер строки');
     expect(html).not.toContain('Markdown');
+  });
+  it('never edits lines that are folded away, and folds unchanged code while editing', () => {
+    const chunks = ['a\n', 'b\n', '', 'd\n', 'e\n'];
+    const shown = (line: number) => line === 1 || line === 5;
+    // Line 3 was joined into line 2 and holds no text; lines 2 and 4 are folded.
+    expect(hiddenLines(chunks, { line: 5, offset: 0 }, { line: 1, offset: 1 }, shown)).toEqual([
+      2, 4,
+    ]);
+    expect(hiddenLines(chunks, { line: 1, offset: 0 }, { line: 1, offset: 1 }, shown)).toEqual([]);
+
+    const original = Array.from({ length: 40 }, (_, i) => `line${i + 1}`);
+    const current = [...original];
+    current[0] = 'edited1';
+    const evidence = {
+      repoId: 'r',
+      snapshotId: 's',
+      side: 'head' as const,
+      path: 'A.java',
+      startLine: 1,
+      endLine: 1,
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(SourceCode, {
+        text: original.join('\n') + '\n',
+        evidence,
+        onSelect: () => {},
+        changedFile: {
+          path: 'A.java',
+          status: 'M',
+          addedLines: [20],
+          removedLines: [20],
+          patch: '@@ -20,1 +20,1 @@\n-old20\n+line20',
+        },
+        inlineEditing: {
+          chunks: current.map((line) => `${line}\n`),
+          onEdit: () => {},
+          onSave: () => {},
+        },
+      }),
+    );
+    // The working edit on line 1 and the change on line 20 stay; the rest is folded.
+    expect(html).toContain('data-edit-line="1"');
+    expect(html).toContain('data-edit-line="20"');
+    expect(html).not.toContain('data-edit-line="10"');
+    expect(html).not.toContain('data-edit-line="30"');
+    expect(html).toMatch(/class="source-fold"[^>]*contenteditable="false"/);
+    expect(html).toContain('Контекст вокруг правок');
   });
 });

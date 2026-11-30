@@ -30,6 +30,12 @@ import { testOutline } from './test-outline.js';
 import { directlyChanged } from '../shared/analysis-scope.js';
 import type { ChangeUnit } from '../shared/change-units.js';
 import { cardsPrompt, cardsSchema, parseCards, type CardDraft } from './change-cards.js';
+import {
+  interfacePrompt,
+  interfaceSchema,
+  parseInterface,
+  type interfaceUnits,
+} from './interface-overview.js';
 import { isTestPath, reviewTestMethods } from '../shared/test-coverage.js';
 import { renderPrompt, type PromptOverrides } from '../shared/prompt-templates.js';
 import { t } from '../shared/i18n.js';
@@ -66,6 +72,12 @@ export interface AnalysisProvider {
     signal: AbortSignal,
     onEvent?: (event: ThreadEvent) => void,
   ): Promise<(CardDraft | undefined)[]>;
+  /** What the user will see: the interface cards gathered into one description. */
+  describeInterface?(
+    items: ReturnType<typeof interfaceUnits>,
+    signal: AbortSignal,
+    onEvent?: (event: ThreadEvent) => void,
+  ): Promise<import('../shared/model.js').InterfaceOverview | undefined>;
   analyze(
     input: AnalysisInput,
     signal: AbortSignal,
@@ -520,6 +532,26 @@ export class CodexProvider implements AnalysisProvider {
         signal,
       });
       return parseCards(answer, units.length);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+
+  async describeInterface(
+    items: ReturnType<typeof interfaceUnits>,
+    signal: AbortSignal,
+    onEvent?: (event: ThreadEvent) => void,
+  ) {
+    const home = await mkdtemp(join(tmpdir(), 'review-codex-'));
+    try {
+      await copyAuth(home);
+      const answer = await runTurn({ snapshots: [], indexes: [], onEvent }, home, home, {
+        prompt: interfacePrompt(items, this.promptOverrides()),
+        schema: interfaceSchema,
+        tools: false,
+        signal,
+      });
+      return parseInterface(answer, items);
     } finally {
       await rm(home, { recursive: true, force: true });
     }

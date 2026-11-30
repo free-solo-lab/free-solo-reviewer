@@ -34,3 +34,19 @@ export function omitSections(markdown: string, titles: string[]): string {
     .join('\n')
     .trim();
 }
+
+/**
+ * The description of a pull request: what the change does, the first section of the review's
+ * description without its heading. Risks and notes for the reviewer stay in the review.
+ */
+export function pullRequestDescription(summary: string): string {
+  const lines = summary.trim().split('\n');
+  const heading = (line: string) => /^#{1,6}\s/.test(line);
+  if (!lines.some(heading)) return summary.trim();
+  const start = heading(lines[0]) ? 1 : 0;
+  const end = lines.findIndex((line, i) => i >= start && heading(line));
+  return lines
+    .slice(start, end < 0 ? undefined : end)
+    .join('\n')
+    .trim();
+}

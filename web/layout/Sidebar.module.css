@@ -22,6 +22,10 @@
   font-weight: 700;
   letter-spacing: -0.3px;
 }
+.collapseButton {
+  margin-left: auto;
+  color: var(--muted);
+}
 .alpha {
   padding: 1px 6px;
   border: 1px solid var(--border);
@@ -106,7 +110,6 @@
 }
 .newSession {
   margin-bottom: 18px;
-  border: 1px solid var(--border);
 }
 .sidebar > nav {
   display: flex;
@@ -466,4 +469,140 @@ a.sidebarRow {
   border: 2px solid var(--page);
   border-radius: 50%;
   background: var(--orange);
+}
+
+/* The collapsed menu opened over the page while the pointer rests on it. */
+.sidebar.peek {
+  width: 232px;
+  z-index: 30;
+  box-shadow: 8px 0 24px -12px rgba(0, 0, 0, 0.35);
+  transition:
+    width 0.14s ease-out,
+    box-shadow 0.14s ease-out;
+}
+.sidebar.peek .sidebarRow,
+.sidebar.peek .brand {
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar.peek {
+    transition: none;
+  }
+}
+@media (max-width: 760px) {
+  .sidebar.peek {
+    width: var(--sidebar-w);
+    box-shadow: none;
+  }
+}
+/*
+ * Collapsed by its toggle: only icons; labels move to tooltips. Opened over the page (peek) it
+ * keeps the same grid, so every icon stays where it was and only the labels appear beside it.
+ */
+.sidebar.collapsed,
+.sidebar.peek {
+  padding: 12px 6px 0;
+}
+.collapsed .brand,
+.peek .brand {
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 0 14px 5px;
+}
+.collapsed .collapseButton,
+.peek .collapseButton {
+  margin: 0;
+  flex-shrink: 0;
+}
+.collapsed .brandName,
+.collapsed .alpha,
+.collapsed .sidebarRowLabel,
+.collapsed .sessionDetails,
+.collapsed .sessionSource,
+.collapsed .sidebarBottomName,
+.collapsed .userButton > :global(.icon),
+.collapsed .navLabel,
+.peek .navLabel,
+.collapsed .settingsHeading,
+.peek .settingsHeading,
+.collapsed .sidebarHint,
+.peek .sidebarHint,
+.peek .sessionMeta {
+  display: none;
+}
+.peek .brandName {
+  font-size: 15px;
+}
+/* Deleting needs the title next to it: it stays in the pinned menu. */
+.collapsed .sessionRow .sessionDelete,
+.peek .sessionRow .sessionDelete {
+  display: none;
+}
+.collapsed .sidebarRow,
+.peek .sidebarRow {
+  justify-content: flex-start;
+  padding: 8px 12px;
+}
+.collapsed .newSession,
+.peek .newSession {
+  margin-bottom: 14px;
+}
+/* Counters shrink to a badge in the corner of their icon. */
+.collapsed .sidebarRow i {
+  position: absolute;
+  top: 2px;
+  left: 24px;
+  right: auto;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 13px;
+}
+.collapsed .sessionList,
+.peek .sessionList {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.collapsed .sessionOpen,
+.peek .sessionOpen {
+  min-height: 36px;
+  padding: 8px 12px;
+}
+.collapsed .sessionOpen {
+  display: flex;
+}
+.collapsed .sessionSkeleton {
+  padding: 8px 4px;
+}
+.collapsed .requestsSection,
+.peek .requestsSection {
+  margin: 8px -6px 0;
+  padding: 8px 6px;
+}
+.collapsed .sidebarBottom,
+.peek .sidebarBottom {
+  flex-direction: column;
+  align-items: flex-start;
+  margin: auto -6px 0;
+  padding: 8px 2px 8px 15px;
+}
+.collapsed .sidebarBottom > button,
+.peek .sidebarBottom > button {
+  margin-left: -4px;
+}
+.collapsed .userMenu {
+  flex: none;
+}
+.peek .userMenu {
+  align-self: stretch;
+}
+.collapsed .userPopup {
+  left: 0;
+  width: 185px;
+}
+/* Narrow windows always show icons only; the toggle has nothing to change there. */
+@media (max-width: 760px) {
+  .collapseButton {
+    display: none;
+  }
 }

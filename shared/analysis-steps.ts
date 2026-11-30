@@ -9,7 +9,7 @@ export const optionalSteps = [
     id: 'changes',
     title: 'Change descriptions',
     effect: 'The “What changes” cards are not built; the main review runs without them.',
-    prompts: ['changes', 'changesUi', 'reuseCards'],
+    prompts: ['changes', 'changesUi', 'interface', 'reuseCards'],
   },
   {
     id: 'scenarios',

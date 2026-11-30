@@ -31,6 +31,8 @@ import { feedbackKindIds } from '../shared/feedback.js';
 import { indexSnapshot, INDEX_VERSION, storedIndex } from './indexer.js';
 import { AnalysisManager } from './analysis.js';
 import { CodexProvider, type AnalysisProvider } from './provider.js';
+import { CodeQuestions, type Asker } from './code-questions.js';
+import { evidenceSchema } from '../shared/model.js';
 import { ReviewManager } from './review.js';
 import { pickDirectory } from './directory-picker.js';
 import {
@@ -84,6 +86,8 @@ import {
 import { sourceIdentity, ensureReviewWorkflow } from '../shared/review-workflow.js';
 import { remapEvidence } from './source-remap.js';
 import { snapshotDiff } from './snapshot-diff.js';
+import { readFolders } from './read-folders.js';
+import { refreshParserGaps } from '../shared/parser-gaps.js';
 
 /** Without a saved choice: REVIEW_LANGUAGE, then the system locale; English otherwise. */
 export function defaultLanguage(env: NodeJS.ProcessEnv = process.env) {
@@ -105,6 +109,8 @@ export function createApp(
     demo?: boolean;
     chooseDirectory?: () => Promise<string | null>;
     fixProvider?: FixProvider;
+    /** Answers questions about code; tests replace Codex with a fake. */
+    askCodex?: Asker;
     githubLogin?: GitHubLogin;
     codexLogin?: CodexLogin;
     /** GitHub for feedback issues; the demo has none. */
@@ -315,6 +321,10 @@ export function createApp(
       packedIndexes.delete(packedIndexes.keys().next().value!);
     reply.header('Cache-Control', 'private, max-age=31536000, immutable');
     return reply.type('application/json; charset=utf-8').send(body);
+  });
+  const questions = new CodeQuestions(store, {
+    ask: options.askCodex,
+    prompts: () => store.promptOverrides(),
   });
   const session = (id: string) => {
     const s = store.session(id);
@@ -731,6 +741,20 @@ export function createApp(
     store.saveRepository(updated);
     return { ...updated, defaultLocalBase: await defaultLocalBase(updated) };
   });
+  // Folders Codex may read while fixing the repository; the app's data stays out of reach.
+  app.put<{ Params: { id: string } }>('/api/repositories/:id/read-folders', async (req) => {
+    const { folders } = z
+      .object({ folders: z.array(z.string().min(1).max(1000)).max(50) })
+      .strict()
+      .parse(req.body);
+    const repo = store.repository(req.params.id);
+    if (!repo) throw new AppError(t('Repository not found.'), 404);
+    const checked = await readFolders(folders, [resolve(dataDir)]);
+    const { readFolders: _previous, ...rest } = repo;
+    const updated: Repository = checked.length ? { ...rest, readFolders: checked } : rest;
+    store.saveRepository(updated);
+    return { ...updated, defaultLocalBase: await defaultLocalBase(updated) };
+  });
   app.get<{ Params: { id: string } }>('/api/repositories/:id/branches', async (req) => {
     const repo = store.repository(req.params.id);
     if (!repo) throw new AppError(t('Repository not found.'), 404);
@@ -757,7 +781,8 @@ export function createApp(
     return { id: s.id, title };
   });
   const sessionInput = z.object({
-    title: z.string().min(1).max(200),
+    /** Empty: the title of the first PR, or a generic one for local reviews. */
+    title: z.string().trim().max(200),
     repositories: z
       .array(
         z.object({
@@ -801,7 +826,13 @@ export function createApp(
     }
     const s: ReviewSession = {
       id: randomUUID(),
-      title: input.title,
+      title:
+        input.title ||
+        snapshots
+          .find((s) => s.pr?.title.trim())
+          ?.pr?.title.trim()
+          .slice(0, 200) ||
+        t('New review'),
       createdAt: new Date().toISOString(),
       snapshots,
       contracts: await extractAllContracts(snapshots),
@@ -896,6 +927,11 @@ export function createApp(
       if (old.run?.state !== 'running') store.saveSession(old);
     }
     analysis.restoreCached(old);
+    if (old.run && old.run.state !== 'running' && refreshParserGaps(old.run.result)) {
+      store.saveSession(old);
+      if (old.run.state === 'complete')
+        store.saveAnalysisResult(old.run.fingerprint, old.run.result, old.snapshots);
+    }
     if (
       !old.run ||
       old.run.state === 'running' ||
@@ -925,6 +961,7 @@ export function createApp(
       )
         return current;
       current.run.result.indexes = indexes;
+      refreshParserGaps(current.run.result);
       store.saveSession(current);
       if (current.run.state === 'complete')
         store.saveAnalysisResult(current.run.fingerprint, current.run.result, current.snapshots);
@@ -1265,17 +1302,21 @@ export function createApp(
   );
   app.post<{ Params: { id: string } }>('/api/sessions/:id/pull-request/create', (req) =>
     exclusive(req.params.id, async () => {
-      const { previewId, title, body } = z
+      const { previewId, title, body, githubUser, branch } = z
         .object({
           previewId: z.string(),
           title: z.string().trim().min(1).max(256),
           body: z.string().max(60000),
+          githubUser: z.string().regex(GITHUB_LOGIN).optional(),
+          branch: z.string().trim().min(1).max(200).optional(),
         })
         .parse(req.body);
+      // Only an account gh is signed in to may open the pull request.
+      if (githubUser) await loggedIn(githubUser);
       const current = session(req.params.id);
       if (fixes.isRunning(current.id) || current.run?.state === 'running')
         throw new AppError(t('Wait until the current work finishes.'), 409);
-      return publications.create(current.id, previewId, title, body);
+      return publications.create(current.id, previewId, title, body, githubUser, branch);
     }),
   );
   const remoteSync = new Map<string, Promise<ReviewSession>>();
@@ -1375,6 +1416,7 @@ export function createApp(
           .parse(body ?? {}).method,
       ),
     'test-analysis': async (current) => analysis.startTests(current),
+    'interface-analysis': async (current) => analysis.startInterface(current),
   };
   for (const [route, start] of Object.entries(analysisJobs))
     app.post<{ Params: { id: string } }>(`/api/sessions/:id/${route}`, async (req) =>
@@ -1384,6 +1426,37 @@ export function createApp(
         return start(session(req.params.id), req.body);
       }),
     );
+  // Questions about code: answered by Codex for the reviewer only, never sent anywhere.
+  app.get<{ Params: { id: string } }>('/api/sessions/:id/questions', async (req) =>
+    questions.list(session(req.params.id).id),
+  );
+  app.post<{ Params: { id: string } }>('/api/sessions/:id/questions', async (req) => {
+    const body = z
+      .object({
+        snapshotId: z.string().min(1),
+        evidence: evidenceSchema,
+        question: z.string().trim().min(1).max(4000),
+      })
+      .strict()
+      .parse(req.body);
+    const current = session(req.params.id);
+    // The code on screen may be of an older review or of a comparison with one.
+    const shown = (() => {
+      try {
+        return anySnapshot(current, body.snapshotId);
+      } catch {
+        return undefined;
+      }
+    })();
+    return questions.ask(current, shown, body);
+  });
+  app.delete<{ Params: { id: string; questionId: string } }>(
+    '/api/sessions/:id/questions/:questionId',
+    async (req) => {
+      questions.delete(session(req.params.id).id, req.params.questionId);
+      return { ok: true };
+    },
+  );
   app.post<{ Params: { id: string } }>('/api/sessions/:id/analysis-message', async (req) => {
     const body = z.object({ text: z.string().trim().min(1).max(12000) }).parse(req.body);
     return analysis.addMessage(session(req.params.id), body.text);

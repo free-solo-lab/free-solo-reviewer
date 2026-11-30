@@ -241,30 +241,46 @@ it('scopes the shared diff and its comments while preserving absolute line numbe
     ranges = [evidence, ref('A.java', 2, 4, 'base')];
   const rows = scopedSourceRows(sourceDiffRows(text, evidence, file), ranges);
   expect(rows.map((row) => row.text)).toEqual(['method() {', 'old();', 'new();', '}']);
+});
+it("shows a scenario's methods of a file in one view, folding the code around and between them", () => {
+  const lines = ['a', 'b', 'c', 'd', 'method() {', 'new();', '}', 'x', 'y', 'z', 'unrelated();'];
+  const text = `${lines.join('\n')}\n`;
+  const file = {
+    path: 'A.java',
+    status: 'M',
+    addedLines: [6, 11],
+    removedLines: [6, 11],
+    patch:
+      '@@ -1,11 +1,11 @@\n a\n b\n c\n d\n method() {\n-old();\n+new();\n }\n x\n y\n z\n-other();\n+unrelated();',
+  };
+  const evidence = ref('A.java', 5, 7);
   const html = renderToStaticMarkup(
     React.createElement(SourceCode, {
       text,
       evidence,
       changedFile: file,
-      ranges,
+      ranges: [evidence, ref('A.java', 5, 7, 'base')],
       autoScroll: false,
       onSelect() {},
       comments: [
-        { id: 'in', body: 'Relevant comment', selected: true, evidence: ref('A.java', 3) },
-        { id: 'out', body: 'Unrelated comment', selected: true, evidence: ref('A.java', 5) },
+        { id: 'in', body: 'Relevant comment', selected: true, evidence: ref('A.java', 6) },
+        { id: 'out', body: 'Unrelated comment', selected: true, evidence: ref('A.java', 11) },
       ],
     }),
   );
   expect(html).toContain('Relevant comment');
+  expect(html).toContain('data-source-line="6"');
+  // The rest of the file is there, folded behind expand arrows with its comments.
+  expect(html.match(/class="source-fold"/g)).toHaveLength(2);
   expect(html).not.toContain('Unrelated comment');
   expect(html).not.toContain('unrelated();');
-  expect(html).toContain('data-source-line="3"');
+  expect(html).not.toContain('>a<');
 });
-it('places Code between Description and Diagram and makes it available without a drawable diagram', () => {
+it('opens a scenario on its code, with its description in the menu', () => {
   const html = renderToStaticMarkup(
     React.createElement(OverviewView, {
       summary: '',
-      scenarios: [scenario],
+      scenarios: [{ ...scenario, summary: '### Цель\n\nЗарегистрировать пользователя.' }],
       snapshots: [],
       service: 'all',
       onService() {},
@@ -273,7 +289,7 @@ it('places Code between Description and Diagram and makes it available without a
       view: 'description',
       onView() {},
       diagram: () => null,
-      code: () => null,
+      code: (_scenario, views) => React.createElement('main', { id: 'code-view' }, views),
       hasDiagram: () => false,
       missingCount: 0,
       running: false,
@@ -282,9 +298,17 @@ it('places Code between Description and Diagram and makes it available without a
       children: null,
     }),
   );
+  const menu = html.slice(0, html.indexOf('id="code-view"'));
+  expect(menu).toContain('scenario-menu-description');
+  expect(menu).toContain('Зарегистрировать пользователя.');
   const switcher = html.slice(html.indexOf('aria-label="Вид сценария"'));
-  expect(switcher.indexOf('Описание')).toBeLessThan(switcher.indexOf('Код'));
-  expect(switcher.indexOf('Код')).toBeLessThan(switcher.indexOf('Диаграмма'));
+  expect(switcher).not.toContain('Описание');
+  // The views are icons; their names are the tooltips and accessible names.
+  expect(switcher).toMatch(/aria-selected="true" aria-label="Код"[^>]*class="active"><svg/);
+  expect(switcher.indexOf('aria-label="Код"')).toBeLessThan(
+    switcher.indexOf('aria-label="Диаграмма"'),
+  );
+  // Without a drawable diagram only the code can be chosen.
   expect(switcher).toContain('disabled=""');
 });
 
@@ -302,4 +326,81 @@ it('shows each test method whole, once, even when the analysis cites lines insid
     ['OrderTest.createsOrder()', [ref('OrderTest.java', 5, 20)]],
     ['Fixture.json', [ref('Fixture.json', 1, 4)]],
   ]);
+});
+
+it('joins the methods of one file into one block, in the order the flow reaches them', async () => {
+  const { fileBlocks } = await import('../web/pages/ScenarioCode');
+  const entry = (path: string, start: number, label: string) => ({
+    id: `${path}:${start}`,
+    label,
+    evidence: ref(path, start, start + 5),
+    ranges: [ref(path, start, start + 5)],
+  });
+  const blocks = fileBlocks([
+    entry('A.kt', 10, 'A.first()'),
+    entry('B.kt', 3, 'B.call()'),
+    entry('A.kt', 40, 'A.second()'),
+  ]);
+  expect(blocks.map((block) => [block.evidence.path, block.label, block.ranges.length])).toEqual([
+    ['A.kt', 'A.first(), A.second()', 2],
+    ['B.kt', 'B.call()', 1],
+  ]);
+});
+
+it("counts a file's added and removed lines only inside the scenario's methods", async () => {
+  const { rangeStat } = await import('../web/pages/ScenarioCode');
+  const file = {
+    path: 'A.kt',
+    status: 'M',
+    patch: '',
+    addedLines: [5, 6, 30],
+    removedLines: [5, 40],
+  };
+  expect(rangeStat(file, [ref('A.kt', 1, 10), ref('A.kt', 1, 10, 'base')])).toEqual({
+    added: 2,
+    removed: 1,
+  });
+  expect(rangeStat(undefined, [ref('A.kt', 1, 10)])).toEqual({ added: 0, removed: 0 });
+});
+
+it("offers the SQL of a block's query methods only", async () => {
+  const { blockQueries } = await import('../web/pages/ScenarioCode');
+  const indexed = (name: string, start: number, extra: Partial<IndexedMethod>) =>
+    ({
+      name,
+      signature: `fun ${name}()`,
+      annotations: [],
+      calls: [],
+      evidence: ref('src/main/Repo.kt', start, start + 9),
+      ...extra,
+    }) as IndexedMethod;
+  const save = indexed('saveBatch', 10, {
+    callSites: [
+      {
+        name: 'execute',
+        receiver: 'dsl',
+        evidence: ref('src/main/Repo.kt', 12),
+        transactionIds: [],
+        database: true,
+      },
+    ],
+  });
+  const find = indexed('findByName', 30, { annotations: ['@Query("select 1")'] });
+  const helper = indexed('toEntity', 50, {});
+  const index = {
+    repoId: 'repo',
+    side: 'head',
+    methods: [save, find, helper],
+  } as unknown as SourceIndex;
+  const block = {
+    id: 'b',
+    label: 'Repo',
+    evidence: save.evidence,
+    ranges: [save.evidence, helper.evidence],
+    methods: [
+      { id: 's', label: 'Repo.saveBatch()', evidence: save.evidence, ranges: [save.evidence] },
+      { id: 'h', label: 'Repo.toEntity()', evidence: helper.evidence, ranges: [helper.evidence] },
+    ],
+  };
+  expect(blockQueries(block, [index]).map((method) => method.name)).toEqual(['saveBatch']);
 });

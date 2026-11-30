@@ -1,15 +1,22 @@
-import { useEffect, useState } from 'react';
-import type { BuildModule, BuildTool, Contract, Evidence } from '../../shared/model';
+import { useMemo, useState } from 'react';
+import type { Contract, Scenario } from '../../shared/model';
 import { Empty, SwaggerView } from '../components';
 import { Icon } from '../icons';
 import { cx } from '../ui/cx';
-import { plural } from '../ui/plural';
-import { Badge } from '../workspace/Badge';
 import { useWorkspace } from '../workspace/state';
 import styles from './ContractsPage.module.css';
-import { SourcePanel } from '../workspace/SourcePanel';
+import { PageActions } from '../layout/PageActions';
+import { ViewSwitch } from '../ui/ViewSwitch';
+import { CodeFlow } from './ScenarioCode';
+import { contractCodeEntry } from '../../shared/scenario-code';
 import { contractSourceSummary } from '../../shared/contract-summary';
-import { t, tc } from '../../shared/i18n';
+import { t } from '../../shared/i18n';
+import {
+  contractOperationDescription,
+  contractOperations,
+  implementingScenario,
+  type ContractOperation,
+} from '../../shared/contract-operations';
 
 const formats: Record<NonNullable<Contract['format']>, string> = {
   openapi: 'OpenAPI',
@@ -19,49 +26,13 @@ const formats: Record<NonNullable<Contract['format']>, string> = {
   graphql: 'GraphQL',
   antlr: 'ANTLR',
 };
-const statuses: Record<string, string> = {
-  A: tc('migration', 'Added'),
-  D: tc('migration', 'Removed'),
-  R: t('Renamed'),
-};
-const tools: Record<BuildTool, string> = {
-  gradle: 'Gradle',
-  maven: 'Maven',
-  npm: 'npm',
-  go: 'Go',
-  cargo: 'Cargo',
-  bazel: 'Bazel',
-  dotnet: '.NET',
-  python: 'Python',
+type ContractCard = {
+  id: string;
+  contract: Contract;
+  operation?: ContractOperation;
+  scenario?: Scenario;
 };
 
-interface ModuleGroup {
-  key: string;
-  module: BuildModule | null;
-  contracts: Contract[];
-}
-/** Contracts of each service grouped by the build module that owns them; loose files go last. */
-function groupByModule(contracts: Contract[], repoIds: string[]) {
-  return repoIds
-    .map((repoId) => {
-      const groups = new Map<string, ModuleGroup>();
-      for (const contract of contracts.filter((c) => c.repoId === repoId)) {
-        const module = contract.build?.module ?? null;
-        const key = module ? `${repoId}:${module.dir}` : `${repoId}:`;
-        if (!groups.has(key)) groups.set(key, { key, module, contracts: [] });
-        groups.get(key)!.contracts.push(contract);
-      }
-      const modules = [...groups.values()].sort(
-        (a, b) =>
-          Number(!a.module) - Number(!b.module) ||
-          (a.module?.name ?? '').localeCompare(b.module?.name ?? ''),
-      );
-      return { repoId, modules };
-    })
-    .filter((service) => service.modules.length);
-}
-
-/** Changed API contracts: their files on the left, the diff or the assembled Swagger UI. */
 export function ContractsPage() {
   const {
     session,
@@ -73,74 +44,115 @@ export function ContractsPage() {
     setContractId,
     contractView,
     setContractView,
-    openSource,
-    source,
-    setSource,
-    sourceKeyboard,
-    busy,
+    setTab,
   } = useWorkspace();
   const [search, setSearch] = useState('');
-  const contracts = (
-    reviewVersion ? (result?.contracts ?? []) : (session?.contracts ?? result?.contracts ?? [])
-  ).filter((c) => service === 'all' || c.repoId === service);
-  const visible = contracts.filter((c) =>
-    `${c.title} ${c.path}`.toLowerCase().includes(search.trim().toLowerCase()),
-  );
-  const contract = contracts.find((c) => c.id === contractId) ?? contracts[0];
-  const fileOf = (c: Contract) =>
-    session?.snapshots
-      .find((snapshot) => snapshot.repoId === c.repoId)
-      ?.files.find((file) => file.path === c.path);
-  const file = contract && fileOf(contract);
-  const swagger = !!contract && contract.format !== 'openapi-fragment' && !contract.source;
-  const view = swagger ? contractView : 'changes';
-  const repoName = (repoId: string) =>
-    session?.snapshots.find((snapshot) => snapshot.repoId === repoId)?.repoName ?? repoId;
-  const services = groupByModule(
-    visible,
-    session?.snapshots.map((snapshot) => snapshot.repoId) ?? [],
-  );
-  const snapshotsKey = session?.snapshots.map((s) => s.id).join(',');
-  const selectedEvidence = contract?.evidence[0];
-  useEffect(() => {
-    if (!contract || view !== 'changes' || !selectedEvidence) return;
-    setSource(null);
-    void openSource(selectedEvidence);
-  }, [session?.id, snapshotsKey, contract?.id, view, reviewVersion?.id]);
+  const contracts = reviewVersion ? result?.contracts : (session?.contracts ?? result?.contracts);
+  const cards = useMemo(() => {
+    const { operations, groupedFiles } = contractOperations(contracts ?? []);
+    return (contracts ?? []).flatMap((contract): ContractCard[] => {
+      if (groupedFiles.has(contract.id)) return [];
+      const changed = operations.get(contract.id);
+      if (!changed?.length) return [{ id: contract.id, contract }];
+      return changed.map((operation) => ({
+        id: `operation:${contract.id}:${operation.key}`,
+        contract,
+        operation,
+        scenario: implementingScenario(
+          contract,
+          operation,
+          result?.scenarios ?? [],
+          result?.indexes ?? [],
+        ),
+      }));
+    });
+  }, [contracts, result?.scenarios, result?.indexes]);
   if (!session) return null;
-  const savedDescriptions = contract
+
+  const snapshotOf = (c: Contract) =>
+    session.snapshots.find((snapshot) => snapshot.repoId === c.repoId);
+  const fileOf = (c: Contract) => snapshotOf(c)?.files.find((file) => file.path === c.path);
+  const repoName = (repoId: string) =>
+    session.snapshots.find((snapshot) => snapshot.repoId === repoId)?.repoName ?? repoId;
+  const query = search.trim().toLowerCase();
+  const visible = cards.filter(
+    ({ contract: c, operation }) =>
+      (service === 'all' || c.repoId === service) &&
+      `${c.title} ${c.path} ${formats[c.format ?? 'openapi']} ${repoName(c.repoId)} ${operation?.key ?? ''} ${operation?.name ?? ''} ${operation?.summary ?? ''}`
+        .toLowerCase()
+        .includes(query),
+  );
+  const selected =
+    visible.find((card) => card.id === contractId) ??
+    visible.find((card) => card.contract.id === contractId) ??
+    visible[0];
+  const contract = selected?.contract;
+  const operation = selected?.operation;
+  const related = new Set([
+    ...(operation?.files ?? []),
+    ...Object.keys(operation?.ranges.before ?? {}),
+    ...Object.keys(operation?.ranges.after ?? {}),
+  ]);
+  const files = contract
     ? [
-        ...new Set(
-          (result?.changes ?? [])
-            .filter(
-              (c) =>
-                c.evidence.repoId === contract.repoId &&
-                (c.evidence.path === contract.path || c.evidence.path === file?.oldPath),
-            )
-            .map((c) => c.text.trim())
-            .filter(Boolean),
+        contract,
+        ...(contracts ?? []).filter(
+          (c) => c.id !== contract.id && c.repoId === contract.repoId && related.has(c.path),
         ),
       ]
     : [];
-  const description = savedDescriptions.length
-    ? savedDescriptions
-    : contract?.source
-      ? contractSourceSummary(contract.format, contract.source.before, contract.source.after)
-      : (contract?.changes ?? []);
+  const entries = files.flatMap((c) => {
+    const entry = contractCodeEntry(c, fileOf(c), operation);
+    return entry ? [entry] : [];
+  });
+  const swagger =
+    !!contract &&
+    (contract.format === 'openapi' || !contract.format) &&
+    !!(contract.before || contract.after);
+  const view = swagger && contractView === 'swagger' ? 'swagger' : 'code';
+  const services = session.snapshots
+    .map((snapshot) => ({
+      repoId: snapshot.repoId,
+      files: visible.filter(({ contract }) => contract.repoId === snapshot.repoId),
+    }))
+    .filter(({ files }) => files.length > 0);
+  const savedDescriptions = new Map<string, Set<string>>();
+  const fileKey = (repoId: string, path: string) => JSON.stringify([repoId, path]);
+  for (const { evidence, text } of result?.changes ?? []) {
+    const description = text.trim();
+    if (!description) continue;
+    const key = fileKey(evidence.repoId, evidence.path);
+    if (!savedDescriptions.has(key)) savedDescriptions.set(key, new Set());
+    savedDescriptions.get(key)!.add(description);
+  }
+  const describe = (c: Contract) => {
+    const oldPath = fileOf(c)?.oldPath;
+    const descriptions = new Set([
+      ...(savedDescriptions.get(fileKey(c.repoId, c.path)) ?? []),
+      ...(oldPath ? (savedDescriptions.get(fileKey(c.repoId, oldPath)) ?? []) : []),
+    ]);
+    if (descriptions.size) return [...descriptions];
+    return c.source && c.format !== 'openapi'
+      ? contractSourceSummary(c.format, c.source.before, c.source.after)
+      : c.changes;
+  };
   return (
     <>
-      <aside className="secondary-menu" aria-label={t('Contracts menu')}>
+      <aside className="secondary-menu scenarios-menu" aria-label={t('Contracts menu')}>
         <div className="tests-menu-heading">
           <h2>{t('Contracts')}</h2>
           <span>{visible.length}</span>
         </div>
         <div className="tests-filter">
-          <input
-            aria-label={t('Search contracts')}
-            placeholder={t('Find a contract…')}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
+          <label className="menu-search">
+            <Icon name="search" size={15} />
+            <input
+              aria-label={t('Search contracts')}
+              placeholder={t('Find a contract…')}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </label>
           {session.snapshots.length > 1 && (
             <select
               aria-label={t('Contract service')}
@@ -157,214 +169,110 @@ export function ContractsPage() {
           )}
         </div>
         <nav className="scenario-menu-list" aria-label={t('Changed contracts')}>
-          {services.map(({ repoId, modules }) => (
+          {services.map(({ repoId, files }) => (
             <div key={repoId} className={styles.service}>
-              {services.length > 1 && <h3>{repoName(repoId)}</h3>}
-              {modules.map(({ key, module, contracts: files }) => (
-                <div key={key} className={styles.module}>
-                  <div
-                    className={styles.moduleName}
-                    title={module ? module.dir || t('Repository root') : undefined}
-                  >
-                    <Icon name="box" size={13} />
-                    <span>{module?.name ?? t('Outside build modules')}</span>
-                    {module && <em>{tools[module.tool]}</em>}
-                  </div>
-                  {files.map((c) => {
-                    const status = fileOf(c)?.status[0] ?? 'M';
-                    const users = c.build?.consumers.length ?? 0;
-                    return (
-                      <button
-                        key={c.id}
-                        data-menu-item
-                        className={cx(styles.entry, c.id === contract?.id && 'active')}
-                        aria-current={c.id === contract?.id ? 'page' : undefined}
-                        title={c.path}
-                        onClick={() => setContractId(c.id)}
-                      >
-                        <span className={styles.entryName}>{c.path.split('/').pop()}</span>
-                        <span className={styles.entryMeta}>
-                          {formats[c.format ?? 'openapi']}
-                          {statuses[status] && ` · ${statuses[status]}`}
-                          {users > 0 &&
-                            ` · ${users === 1 ? t('depends') : t('depend')} ${plural(users, 'module', 'modules')}`}
+              {services.length > 1 && <h3 className="scenario-menu-group">{repoName(repoId)}</h3>}
+              {files.map(({ id, contract: c, operation, scenario }) => {
+                const active = id === selected?.id;
+                const description = operation
+                  ? contractOperationDescription(operation, scenario?.title)
+                  : describe(c).join('\n');
+                const filename = c.path.split('/').at(-1) ?? c.path;
+                const fileLabel = `contract-file-${encodeURIComponent(id)}`;
+                return (
+                  <div key={id} className="scenario-card-wrap">
+                    <div className={cx('scenario-card', active && 'active')}>
+                      <span className="scenario-card-head">
+                        <button
+                          type="button"
+                          data-menu-item
+                          className={cx('scenario-card-title scenario-card-open', styles.title)}
+                          aria-current={active ? 'page' : undefined}
+                          aria-describedby={description ? fileLabel : undefined}
+                          onClick={() => {
+                            if (!active) setContractId(id);
+                          }}
+                        >
+                          {description || filename}
+                        </button>
+                      </span>
+                      {description && (
+                        <span className="scenario-card-meta">
+                          <small id={fileLabel} className="scenario-menu-services">
+                            {filename}
+                          </small>
+                          {scenario && (
+                            <button
+                              type="button"
+                              className={cx('text-button', styles.implementation)}
+                              onClick={() =>
+                                setTab('overview', { scenario: scenario.id, view: 'code' })
+                              }
+                            >
+                              {t('Open implementation scenario')}
+                              <Icon name="arrowRight" size={12} />
+                            </button>
+                          )}
                         </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ))}
           {!visible.length && (
             <p className="tests-menu-empty">
-              {search ? t('No contracts found') : t('No changed contracts')}
+              {query ? t('No contracts found') : t('No changed contracts')}
             </p>
           )}
         </nav>
       </aside>
       {contract ? (
         <section className="overview-workspace" aria-label={contract.title}>
-          <header className="overview-workspace-toolbar">
-            <div className={styles.title}>
-              <h2 title={contract.title}>{contract.title}</h2>
-              <span className={styles.format}>{formats[contract.format ?? 'openapi']}</span>
-              <Badge value={contract.reconstructed ? 'inferred' : 'extracted'} />
-            </div>
-            {swagger && (
-              <div className="view-switch" role="tablist" aria-label={t('Contract view')}>
-                {(
-                  [
-                    ['changes', t('Changes')],
-                    ['swagger', 'Swagger UI'],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    role="tab"
-                    aria-selected={view === id}
-                    className={view === id ? 'active' : undefined}
-                    onClick={() => setContractView(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </header>
+          <PageActions>
+            <ViewSwitch
+              view={view}
+              onView={setContractView}
+              label={t('Contract view')}
+              options={[
+                ['code', t('Code')],
+                ['swagger', 'Swagger UI'],
+              ]}
+              icons={{ code: 'code', swagger: 'contracts' }}
+              disabled={swagger ? [] : ['swagger']}
+            />
+          </PageActions>
+          {contract.error && (
+            <p className="error-text" role="alert">
+              {contract.error}
+            </p>
+          )}
           {view === 'swagger' ? (
-            <div className={cx('overview-workspace-content', styles.swagger)}>
+            <div className="overview-workspace-content">
               <SwaggerView key={contract.id} contract={contract} />
             </div>
           ) : (
-            <>
-              <details className={styles.description} key={contract.id} open>
-                <summary>{t('Change summary')}</summary>
-                <div className={styles.descriptionBody}>
-                  <ul className={styles.changes}>
-                    {description.map((change, i) => (
-                      <li key={i}>{change}</li>
-                    ))}
-                  </ul>
-                  <div className={styles.file}>
-                    <code title={contract.path}>{contract.path}</code>
-                  </div>
-                  {contract.error && <p className="error-text">{contract.error}</p>}
-                  <BuildPanel contract={contract} repoName={repoName} onOpen={openSource} />
-                </div>
-              </details>
-              <section
-                className="inline-source-panel"
-                aria-label={t('Contract code and comments')}
-                onKeyDownCapture={sourceKeyboard}
-              >
-                {source ? (
-                  <SourcePanel
-                    inline
-                    actions={
-                      source.evidence.path !== selectedEvidence?.path ? (
-                        <button
-                          className="text-button"
-                          onClick={() => {
-                            if (selectedEvidence) void openSource(selectedEvidence);
-                          }}
-                        >
-                          {t('To the contract')}
-                        </button>
-                      ) : undefined
-                    }
-                  />
-                ) : (
-                  <p className="inline-empty">
-                    {busy
-                      ? t('Loading the contract code…')
-                      : t('The contract code is unavailable.')}
-                  </p>
-                )}
-              </section>
-            </>
+            <CodeFlow
+              key={selected?.id}
+              entries={() => entries}
+              dependency={selected}
+              requiresIndex={false}
+              loading={t('Loading the contract code…')}
+              empty={t('The contract code is unavailable.')}
+            />
           )}
         </section>
       ) : (
         <div className={styles.empty}>
-          <Empty title={t('No changed contracts')}>
-            {t(
-              'Shows changed OpenAPI, Thrift, Protobuf, GraphQL and ANTLR files, including specification fragments.',
-            )}
+          <Empty title={query ? t('No contracts found') : t('No changed contracts')}>
+            {!query &&
+              t(
+                'Shows changed OpenAPI, Thrift, Protobuf, GraphQL and ANTLR files, including specification fragments.',
+              )}
           </Empty>
         </div>
       )}
     </>
-  );
-}
-
-/** Where the contract is built and which modules build against it. */
-function BuildPanel({
-  contract,
-  repoName,
-  onOpen,
-}: {
-  contract: Contract;
-  repoName: (repoId: string) => string;
-  onOpen: (evidence: Evidence) => unknown;
-}) {
-  const build = contract.build;
-  if (!build) return null;
-  const label = (module: BuildModule) =>
-    module.repoId === contract.repoId ? module.name : `${repoName(module.repoId)} · ${module.name}`;
-  return (
-    <section className={styles.build} aria-label={t('Contract build')}>
-      <div className={styles.buildRow}>
-        <span className={styles.buildLabel}>{t('Module')}</span>
-        {build.module ? (
-          <button className={styles.moduleLink} onClick={() => void onOpen(build.module!.evidence)}>
-            <Icon name="box" size={13} />
-            {build.module.name}
-            <em>{tools[build.module.tool]}</em>
-          </button>
-        ) : (
-          <span className={styles.none}>{t('The file belongs to no build module')}</span>
-        )}
-        {build.generators.length > 0 && (
-          <span className={styles.generators}>
-            {t('Generation:')} {build.generators.join(', ')}
-          </span>
-        )}
-      </div>
-      <div className={styles.buildRow}>
-        <span className={styles.buildLabel}>{t('Built together with it')}</span>
-        {build.consumers.length ? (
-          <ul className={styles.consumers}>
-            {build.consumers.map((consumer) => (
-              <li key={`${consumer.repoId}:${consumer.dir}`}>
-                <button
-                  className={styles.moduleLink}
-                  title={consumer.evidence.path}
-                  onClick={() => void onOpen(consumer.evidence)}
-                >
-                  <Icon name="box" size={13} />
-                  {label(consumer)}
-                  <em>{tools[consumer.tool]}</em>
-                </button>
-                <span className={styles.via}>
-                  {consumer.via === 'path'
-                    ? t('reads the contract file')
-                    : consumer.via === 'transitive'
-                      ? t('via {0}', consumer.through)
-                      : t('depends on the module')}
-                  {consumer.generators.length > 0 && ` · ${consumer.generators.join(', ')}`}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <span className={styles.none}>
-            {build.module
-              ? t('No other module in this review depends on it')
-              : t('No dependent modules found')}
-          </span>
-        )}
-      </div>
-    </section>
   );
 }

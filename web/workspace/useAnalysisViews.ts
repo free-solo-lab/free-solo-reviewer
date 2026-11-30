@@ -17,6 +17,7 @@ import {
   scenarioStepMeaning,
   type ScenarioChange,
 } from '../../shared/scenario-changes';
+import { flowChanges, linkScenarios } from '../../shared/scenario-flows';
 
 /** What changed since the previous review and which parts of the analysis are incomplete. */
 export function useAnalysisViews({
@@ -33,7 +34,7 @@ export function useAnalysisViews({
   // A review sent on GitHub is a checkpoint: its revision is a new object on every lookup, which
   // would recompute the scenario and test comparisons below on every render.
   const comparisonRevision = useMemo(() => comparisonReview(sessionData), [sessionData]);
-  const scenarioUpdates = useMemo(
+  const partUpdates = useMemo(
     () =>
       comparisonRevision && sessionData?.run
         ? scenarioChanges(
@@ -61,6 +62,13 @@ export function useAnalysisViews({
         : new Map<string, ScenarioChange>(),
     [sessionData?.run?.result.scenarios, comparisonRevision, sessionData?.update],
   );
+  // End-to-end flows change when any of their parts does.
+  const scenarioUpdates = useMemo(() => {
+    const run = sessionData?.run;
+    if (!run || !partUpdates.size) return partUpdates;
+    const linked = linkScenarios(run.result.scenarios, run.result.indexes, sessionData.snapshots);
+    return new Map([...partUpdates, ...flowChanges(linked, partUpdates)]);
+  }, [partUpdates, sessionData?.run?.result.indexes, sessionData?.snapshots]);
   const scenarioMenuUpdates = new Map(scenarioUpdates);
   for (const change of scenarioUpdates.values())
     if (change.previous && !scenarioMenuUpdates.has(change.previous.id))

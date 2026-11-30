@@ -80,25 +80,29 @@ function definitionGraph(scoped: SourceIndex[]): DefinitionGraph {
   return graph;
 }
 
-/** Declaration and implementations from the same frozen repository version. */
-export function methodDefinitions(method: IndexedMethod, indexes: SourceIndex[]): IndexedMethod[] {
+function relatedMethods(
+  method: IndexedMethod,
+  indexes: SourceIndex[],
+  includeAncestors: boolean,
+): IndexedMethod[] {
   if (!method.owner) return [method];
   const scoped = indexes.filter(
     (i) => i.repoId === method.evidence.repoId && i.side === method.evidence.side,
   );
   if (!scoped.length) return [method];
   const graph = definitionGraph(scoped);
-  const cached = graph.results.get(method);
+  const cached = includeAncestors ? graph.results.get(method) : undefined;
   if (cached) return cached;
   const { edges } = graph;
-  // Start with ancestors, then include their descendants (sibling implementations).
   const roots = new Set([method.owner]);
-  let size = -1;
-  while (size !== roots.size) {
-    size = roots.size;
-    for (const [child, parent] of edges) if (roots.has(child)) roots.add(parent);
+  if (includeAncestors) {
+    let size = -1;
+    while (size !== roots.size) {
+      size = roots.size;
+      for (const [child, parent] of edges) if (roots.has(child)) roots.add(parent);
+    }
   }
-  size = -1;
+  let size = -1;
   while (size !== roots.size) {
     size = roots.size;
     for (const [child, parent] of edges) if (roots.has(parent)) roots.add(child);
@@ -107,8 +111,20 @@ export function methodDefinitions(method: IndexedMethod, indexes: SourceIndex[])
     (m) => m.name === method.name && m.owner && roots.has(m.owner),
   );
   const result = candidates.length ? candidates : [method];
-  graph.results.set(method, result);
+  if (includeAncestors) graph.results.set(method, result);
   return result;
+}
+
+/** Declaration and implementations from the same frozen repository version. */
+export function methodDefinitions(method: IndexedMethod, indexes: SourceIndex[]): IndexedMethod[] {
+  return relatedMethods(method, indexes, true);
+}
+
+/** Overrides on subtypes of the declared receiver. */
+export function methodOverrides(method: IndexedMethod, indexes: SourceIndex[]): IndexedMethod[] {
+  return relatedMethods(method, indexes, false).filter(
+    (candidate) => candidate.owner !== method.owner,
+  );
 }
 
 export function evidenceMethodLink(evidence: Evidence, indexes: SourceIndex[]): MethodLink | null {

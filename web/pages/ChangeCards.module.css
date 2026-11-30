@@ -82,3 +82,16 @@
   font-size: 12.5px;
   line-height: 1.45;
 }
+/* In the menu the list is flat like the rest of it: no frame, rows on the menu itself. */
+:global(.overview-summary) .list {
+  gap: 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+:global(.overview-summary) .list li + li {
+  border-top: 0;
+}
+:global(.overview-summary) .card {
+  padding: 6px 0;
+}

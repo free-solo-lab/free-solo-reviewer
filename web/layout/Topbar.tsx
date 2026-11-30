@@ -10,6 +10,7 @@ import { states } from '../workspace/Badge';
 import { useWorkspace } from '../workspace/state';
 import { cx } from '../ui/cx';
 import { ReviewTimeline } from './ReviewTimeline';
+import { PageActionsSlot } from './PageActions';
 import styles from './Topbar.module.css';
 import { useFixCompletions } from '../queries';
 import { errorMessage } from '../../shared/errors';
@@ -240,17 +241,6 @@ export function Topbar() {
                   ? t('Analysis stopped.')
                   : states[liveRun?.state ?? 'ready']}
               </span>
-              {liveRun && reviewSnapshot && (
-                <span className={styles.branch} title={reviewSnapshot.headSha}>
-                  {t(
-                    'Analyzed: {0} → {1}',
-                    liveRun.sourceChanges || liveRun.previousReviewId
-                      ? t('Previous analysis')
-                      : (reviewSnapshot.pr?.baseRefName ?? reviewSnapshot.local?.baseRef ?? 'base'),
-                    reviewSnapshot.headSha.slice(0, 7),
-                  )}
-                </span>
-              )}
               {remote && (
                 <span className={styles.branch}>{remoteSummary(remote, reviewSnapshot)}</span>
               )}
@@ -374,20 +364,26 @@ export function Topbar() {
           </div>
         )}
       </div>
-      {sessionData && reviewRange && (
-        <ReviewTimeline
-          points={reviewRange.points}
-          from={reviewRange.from.id}
-          disabled={!!busy || refreshing || comparisonLoading || !!comment.trim()}
-          onChange={async (from) => {
-            try {
-              await changeReviewRange(from);
-            } catch (error) {
-              setError(errorMessage(error));
-              throw error;
-            }
-          }}
-        />
+      {sessionData && (
+        // The review versions, with the view controls of the open page on the right.
+        <div className={styles.versions}>
+          {reviewRange && (
+            <ReviewTimeline
+              points={reviewRange.points}
+              from={reviewRange.from.id}
+              disabled={!!busy || refreshing || comparisonLoading || !!comment.trim()}
+              onChange={async (from) => {
+                try {
+                  await changeReviewRange(from);
+                } catch (error) {
+                  setError(errorMessage(error));
+                  throw error;
+                }
+              }}
+            />
+          )}
+          <PageActionsSlot className={styles.pageActions} />
+        </div>
       )}
       {publish && <CreatePullRequestDialog onClose={() => setPublish(false)} />}
     </header>

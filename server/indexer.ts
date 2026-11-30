@@ -20,13 +20,15 @@ function loadLanguages() {
     const java = await Parser.Language.load(
       require.resolve('tree-sitter-wasms/out/tree-sitter-java.wasm'),
     );
+    // The maintained Kotlin grammar: it reads trailing commas and assignments through calls,
+    // which the one bundled with tree-sitter-wasms reported as syntax errors.
     const kotlin = await Parser.Language.load(
-      require.resolve('tree-sitter-wasms/out/tree-sitter-kotlin.wasm'),
+      require.resolve('@tree-sitter-grammars/tree-sitter-kotlin/tree-sitter-kotlin.wasm'),
     );
     return { java, kotlin };
   })());
 }
-export const INDEX_VERSION = 'type-navigation-2';
+export const INDEX_VERSION = 'type-navigation-3';
 const typeNodes = new Set([
   'class_declaration',
   'interface_declaration',
@@ -47,7 +49,7 @@ function extractTypes(
       ?.text.replace(/^package\s+|;$/g, '')
       .trim() ?? '';
   const imports = all
-    .filter((n) => ['import_declaration', 'import_header'].includes(n.type))
+    .filter((n) => ['import_declaration', 'import_header', 'import'].includes(n.type))
     .map((n) => n.text.replace(/^import\s+|;$/g, '').trim());
   return all
     .filter((n) => typeNodes.has(n.type))
@@ -61,9 +63,14 @@ function extractTypes(
         if (typeNodes.has(p.type)) owners.unshift(nameOf(p));
       const parents = node.namedChildren
         .filter((n) =>
-          ['superclass', 'super_interfaces', 'extends_interfaces', 'delegation_specifier'].includes(
-            n.type,
-          ),
+          [
+            'superclass',
+            'super_interfaces',
+            'extends_interfaces',
+            'delegation_specifier',
+            // The Kotlin grammar groups a class's supertypes under one node.
+            'delegation_specifiers',
+          ].includes(n.type),
         )
         .flatMap((n) => {
           const types = descendants(n).filter(
@@ -114,11 +121,20 @@ function callable(node: Parser.SyntaxNode) {
     return {
       name: node.childForFieldName('name')?.text ?? '',
       receiver: node.childForFieldName('object')?.text ?? '',
-      args: node.childForFieldName('arguments'),
+      args: [node.childForFieldName('arguments')].filter((n) => !!n),
     };
-  if (node.type !== 'call_expression') return null;
-  const target = node.namedChildren[0];
-  if (!target) return null;
+  const call =
+    node.type === 'call_expression'
+      ? // Arguments and a trailing lambda follow the callee.
+        { target: node.namedChildren[0], args: node.namedChildren.slice(1) }
+      : typeArgumentCall(node);
+  if (!call?.target) return null;
+  // The Kotlin grammar binds a prefix `!` or `-` to the callee or receiver, not to the call:
+  // `!isDeadlock(e)` and `!types.contains(x)` still call isDeadlock and contains on types.
+  const target =
+    call.target.type === 'unary_expression'
+      ? (call.target.childForFieldName('argument') ?? call.target)
+      : call.target;
   const suffix = target.namedChildren.at(-1);
   return {
     name:
@@ -130,9 +146,26 @@ function callable(node: Parser.SyntaxNode) {
         ? target.text
             .slice(0, target.text.length - (suffix?.text.length ?? 0))
             .replace(/[?.]+$/, '')
+            .replace(/^[!+-]+/, '')
         : '',
-    args: node.namedChildren.find((n) => n.type === 'call_suffix') ?? null,
+    args: call.args,
   };
+}
+/**
+ * A call with explicit type arguments standing alone, `runApplication<App>(*args)` or
+ * `assertThrows<E> { … }`, which the Kotlin grammar reads as `callee < Type > (…)`.
+ */
+function typeArgumentCall(node: Parser.SyntaxNode) {
+  if (node.type !== 'binary_expression') return null;
+  const left = node.childForFieldName('left'),
+    right = node.childForFieldName('right');
+  if (left?.type !== 'binary_expression' || !right) return null;
+  const operator = (n: Parser.SyntaxNode) => n.children.find((c) => !c.isNamed)?.text;
+  if (operator(node) !== '>' || operator(left) !== '<') return null;
+  if (!['parenthesized_expression', 'lambda_literal'].includes(right.type)) return null;
+  const callee = left.childForFieldName('left');
+  if (!callee || !['identifier', 'navigation_expression'].includes(callee.type)) return null;
+  return { target: callee, args: [right] };
 }
 function extractMethods(
   source: string,
@@ -167,7 +200,9 @@ function extractMethods(
       if (!names.length)
         names.push(
           declaration.childForFieldName('name')?.text ??
-            declaration.namedChildren.find((c) => c.type === 'simple_identifier')?.text,
+            declaration.namedChildren.find((c) =>
+              ['simple_identifier', 'identifier'].includes(c.type),
+            )?.text,
         );
       let scope = n.parent;
       while (scope && !methodTypes.has(scope.type) && !typeNodes.has(scope.type))
@@ -240,7 +275,7 @@ function extractMethods(
                 if (found) return found;
               }
             };
-            block = call.args ? findLambda(call.args) : undefined;
+            block = call.args.map(findLambda).find((found) => !!found);
             id = `${repoId}:${side}:${path}:${current.startIndex}`;
             const params =
               block?.childForFieldName('parameters') ??
@@ -343,7 +378,7 @@ export async function indexSource(
         side,
         methods,
         types,
-        errors: tree.rootNode.hasError() ? [t('{0}: partial syntax parse', path)] : [],
+        errors: tree.rootNode.hasError ? [t('{0}: partial syntax parse', path)] : [],
         filesIndexed: 1,
       };
     } finally {

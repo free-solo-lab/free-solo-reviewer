@@ -15,6 +15,7 @@ import { storedIndex } from './indexer.js';
 import { extractContracts } from './contracts.js';
 import { attachBuilds } from './contract-builds.js';
 import { changeCards } from './change-cards.js';
+import { interfaceUnits } from './interface-overview.js';
 import { changeUnits } from '../shared/change-units.js';
 import { errorMessage } from '../shared/errors.js';
 import { optionalSteps, type OptionalStep } from '../shared/analysis-steps.js';
@@ -29,6 +30,7 @@ import { archiveReview } from './revisions.js';
 import { mergeIncremental, affectedPrevious, stableArtifactIds } from './incremental.js';
 import { reviewScopeSnapshots } from '../shared/analysis-scope.js';
 import { scenarioRoots, missingScenarios, type ScenarioRoot } from '../shared/scenario-coverage.js';
+import { checkScenarioSequences } from '../shared/scenario-sequence-check.js';
 import {
   missingSqlMethods,
   queryMatchesMethod,
@@ -237,7 +239,19 @@ export class AnalysisManager {
       throw error;
     }
   }
+  private verifyScenarioSequences(run: AnalysisRun) {
+    if (!run.result.scenarios.length || !run.result.indexes.length) return;
+    const checked = checkScenarioSequences(run.result.scenarios, run.result.indexes);
+    run.result.scenarios = checked.scenarios;
+    run.result.gaps = [
+      ...new Set([
+        ...run.result.gaps.filter((gap) => !startsLike(gap, 'Scenario “{0}” sequence check: {1}')),
+        ...checked.gaps,
+      ]),
+    ];
+  }
   private async commitModel(session: ReviewSession, run: AnalysisRun) {
+    if (run.checkpoint?.stage === 'scenarios') this.verifyScenarioSequences(run);
     const pending = run.checkpoint?.pending;
     if (pending?.home && pending.localWorkspace) run.conversation = { home: pending.home };
     if (run.checkpoint) delete run.checkpoint.pending;
@@ -543,6 +557,86 @@ export class AnalysisManager {
       ),
     );
     return only ? !missingScenarios(only, run.result.scenarios).length : !remaining.length;
+  }
+  /**
+   * What the user will see: the interface change cards gathered by Codex into one description and
+   * the changes as the user meets them. Cards an older review lacks are described first.
+   */
+  private async describeInterface(
+    session: ReviewSession,
+    run: AnalysisRun,
+    signal: AbortSignal,
+    emit: (message: string) => void,
+  ) {
+    if (!this.provider.describeInterface) return;
+    const units = changeUnits(reviewScopeSnapshots(session, run), run.result.indexes).filter(
+      (unit) => unit.ui,
+    );
+    const missing = units.filter(
+      (unit) => !run.result.changes?.some((card) => card.id === unit.key),
+    );
+    if (missing.length && this.provider.describeChanges) {
+      const describe = this.provider.describeChanges.bind(this.provider);
+      const added = await changeCards(
+        missing,
+        {
+          get: (key) => this.store.changeCard(key),
+          set: (key, card) => this.store.saveChangeCard(key, card),
+        },
+        (batch) => describe(batch, signal),
+        emit,
+      );
+      run.result.changes = [...(run.result.changes ?? []), ...added];
+    }
+    const items = interfaceUnits(units, run.result.changes ?? []);
+    if (!items.length) return;
+    emit(t('Describing what the user will see: {0} interface changes…', items.length));
+    const metric = this.measurements.request(session.id, 'changes', items.length);
+    let previous: TokenTotals | undefined;
+    try {
+      const overview = await this.provider.describeInterface(items, signal, (event) => {
+        if (event.type !== 'turn.completed') return;
+        const total = {
+          input: event.usage.input_tokens,
+          cached: event.usage.cached_input_tokens,
+          output: event.usage.output_tokens,
+        };
+        const spent = tokensSince(previous, total);
+        previous = total;
+        this.measurements.usage(session.id, metric, spent);
+        const usage = (run.usage ??= { input: 0, cached: 0, output: 0 });
+        usage.input += spent.input;
+        usage.cached += spent.cached;
+        usage.output += spent.output;
+      });
+      this.measurements.finishRequest(session.id, metric);
+      if (!overview) throw new Error(t('Codex did not return a description of the interface.'));
+      run.result.interface = overview;
+      emit(t('Interface described: {0} changes.', overview.changes.length));
+    } catch (error) {
+      this.measurements.finishRequest(session.id, metric, error, signal.aborted);
+      throw error;
+    }
+  }
+  /** Describes the interface of a saved review; the rest of the review stays as it is. */
+  async startInterface(session: ReviewSession) {
+    if (this.jobs.has(session.id)) throw new AppError(t('The analysis is already running.'), 409);
+    const run = session.run;
+    if (!run?.result.indexes.length || run.state === 'running')
+      throw new AppError(t('Analyze the review first.'), 409);
+    const controller = new AbortController();
+    this.jobs.set(session.id, controller);
+    try {
+      await this.describeInterface(session, run, controller.signal, (message) =>
+        this.event(session, run, message),
+      );
+    } finally {
+      this.jobs.delete(session.id);
+    }
+    this.store.saveSession(session);
+    if (run.state === 'complete' && !run.skippedSteps?.length)
+      this.store.saveAnalysisResult(run.fingerprint, run.result, session.snapshots);
+    return run.result.interface ?? null;
   }
   startTests(session: ReviewSession): AnalysisRun {
     if (this.jobs.has(session.id)) throw new AppError(t('The analysis is already running.'), 409);
@@ -921,6 +1015,7 @@ export class AnalysisManager {
     if (cached) {
       run.cacheRestored = true;
       run.result = cached;
+      this.verifyScenarioSequences(run);
       run.state = 'complete';
       run.finishedAt = new Date().toISOString();
       run.events = [
@@ -1246,6 +1341,18 @@ export class AnalysisManager {
           this.store.saveSession(session);
           emit(t('Changes described: {0}.', run.result.changes.length));
         }
+        if (
+          !run.result.interface &&
+          run.result.changes?.some((card) => card.ui) &&
+          !skip('changes')
+        )
+          try {
+            await this.describeInterface(session, run, signal, emit);
+            this.store.saveSession(session);
+          } catch (e) {
+            signal.throwIfAborted();
+            run.result.gaps.push(t('Interface description: {0}', String(e)));
+          }
         const deterministic = run.result.database;
         const previous = session.history?.find((revision) => revision.id === run.previousReviewId);
         const affected = previous ? await affectedPrevious(previous, session.snapshots) : undefined;

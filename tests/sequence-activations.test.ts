@@ -66,6 +66,37 @@ describe('sequence activations', () => {
     expect(sequenceReturns(bars).map((bar) => bar.lane)).toEqual(['A']);
   });
 
+  it('places the producer returns before delivery and starts the consumer at the event', () => {
+    const bars = sequenceActivations([
+      step('Producer', 'Sender'),
+      step('Sender', 'Consumer', 'event'),
+      step('Consumer', 'Repository'),
+      step('Repository', 'DB', 'database'),
+    ]);
+    expect(bars.find((bar) => bar.lane === 'Consumer')).toMatchObject({
+      caller: '',
+      start: 1,
+      end: 3,
+    });
+    expect(sequenceReturns(bars).map(({ lane, caller, end }) => [lane, caller, end])).toEqual([
+      ['Sender', 'Producer', 0],
+      ['Producer', '', 0],
+      ['Repository', 'Consumer', 3],
+    ]);
+  });
+
+  it('keeps a sender active for its next local call after an event without a consumer chain', () => {
+    const bars = sequenceActivations([
+      step('Producer', 'Sender'),
+      step('Sender', 'Topic', 'event'),
+      step('Sender', 'Log'),
+    ]);
+    expect(sequenceReturns(bars).map(({ lane, end }) => [lane, end])).toEqual([
+      ['Sender', 2],
+      ['Producer', 2],
+    ]);
+  });
+
   it('finds the entry method of the starting class around the first call', () => {
     const index = {
       repoId: 'repo',

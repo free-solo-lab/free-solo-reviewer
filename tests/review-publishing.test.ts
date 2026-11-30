@@ -2,6 +2,38 @@ import { describe, expect, it } from 'vitest';
 import { inlineLocation } from '../server/repository.js';
 import { reviewFixture } from './core-fixtures.js';
 describe('review publishing', () => {
+  it('sends a comment on several lines of one hunk as one comment on all of them', () => {
+    const snapshot = {
+      repoId: 'repo',
+      files: [
+        {
+          path: 'A.kt',
+          status: 'M',
+          patch: '@@ -1,4 +1,6 @@\n a\n+b\n+c\n d\n@@ -20,2 +22,3 @@\n x\n+y\n z',
+          addedLines: [2, 3, 23],
+          removedLines: [],
+        },
+      ],
+    } as unknown as import('../shared/model').Snapshot;
+    const at = (startLine: number, endLine: number) => ({
+      repoId: 'repo',
+      side: 'head' as const,
+      path: 'A.kt',
+      startLine,
+      endLine,
+    });
+    expect(inlineLocation(snapshot, at(2, 4))).toEqual({
+      path: 'A.kt',
+      line: 4,
+      side: 'RIGHT',
+      start_line: 2,
+      start_side: 'RIGHT',
+    });
+    // Across two hunks GitHub cannot take it whole: it goes on its first changed line.
+    expect(inlineLocation(snapshot, at(3, 23))).toEqual({ path: 'A.kt', line: 3, side: 'RIGHT' });
+    expect(inlineLocation(snapshot, at(2, 2))).toEqual({ path: 'A.kt', line: 2, side: 'RIGHT' });
+  });
+
   it('continues on the same commit for approval and more comments without resending previous messages', async () => {
     const f = await reviewFixture();
     const initial = f.manager.save(f.session, f.snapshot, {

@@ -1,14 +1,34 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { Scenario, Snapshot, SourceIndex } from '../../shared/model';
-import { scenarioCodeEntries, type ScenarioCodeEntry } from '../../shared/scenario-code';
+import type {
+  ChangedFile,
+  Evidence,
+  IndexedMethod,
+  ReviewSession,
+  Scenario,
+  Snapshot,
+  SourceIndex,
+} from '../../shared/model';
+import { useViewedMethodGroup } from '../useViewedMethods';
+import { DiffStat } from '../components';
+import { Icon } from '../icons';
+import { SqlButton } from '../workspace/SqlButton';
+import { isQueryMethod } from '../../shared/sql-coverage';
+import { overlaps } from '../../shared/sequence';
+import {
+  changeCodeEntries,
+  scenarioCodeEntries,
+  type ScenarioCodeEntry,
+} from '../../shared/scenario-code';
 import { loadNavigationIndex } from '../sessions';
 import { WorkspaceContext, useWorkspace } from '../workspace/state';
 import { useSourceViewer } from '../workspace/useSourceViewer';
 import { SourcePanel } from '../workspace/SourcePanel';
-import { useViewedMethodGroup } from '../useViewedMethods';
 import styles from './ScenarioCode.module.css';
+import { PageActions } from '../layout/PageActions';
 import { errorMessage } from '../../shared/errors';
 import { t } from '../../shared/i18n';
+
+const noIndexes: SourceIndex[] = [];
 
 export function ScenarioCode({
   scenario,
@@ -21,45 +41,36 @@ export function ScenarioCode({
 }) {
   return (
     <section className="overview-workspace" aria-label={t('Scenario code')}>
-      <header className="overview-workspace-toolbar">
-        <h2>{scenario.title}</h2>
-        {views}
-      </header>
+      {/* The scenario's title is its open card in the menu; the switch sits in the top bar. */}
+      <PageActions>{views}</PageActions>
       <CodeFlow
         entries={(snapshots, indexes) => scenarioCodeEntries(scenario, snapshots, indexes)}
         dependency={scenario}
         current={current}
         loading={t('Loading the scenario code…')}
         empty={t('This PR version has no code changes in the selected scenario.')}
-        viewedLabel={t('Scenario viewed')}
       />
     </section>
   );
 }
 
-/**
- * Code fragments of one item, one block per method, with diff, comments and navigation.
- * `current` shows the latest PR version while an older review is open.
- */
-export function CodeFlow({
-  entries: select,
-  dependency,
-  current = false,
-  loading,
-  empty,
-  viewedLabel,
-}: {
-  entries: (snapshots: Snapshot[], indexes: SourceIndex[]) => ScenarioCodeEntry[];
-  /** The item the fragments belong to; they are selected again when it changes. */
-  dependency: unknown;
-  current?: boolean;
-  loading: string;
-  empty: string;
-  /** Adds one mark for every method shown, so they need not be marked one by one. */
-  viewedLabel?: string;
-}) {
-  const workspace = useWorkspace();
-  const session = current ? workspace.sessionData : workspace.session;
+/** The code of every change of the review, beside its description in the menu. */
+export function ChangesCode({ title, current = false }: { title: string; current?: boolean }) {
+  return (
+    <section className="overview-workspace" aria-label={title}>
+      <CodeFlow
+        entries={(snapshots, indexes) => changeCodeEntries(snapshots, indexes)}
+        dependency="changes"
+        current={current}
+        loading={t('Loading the code of the changes…')}
+        empty={t('This version has no code changes.')}
+      />
+    </section>
+  );
+}
+
+/** The navigation indexes of every snapshot of a review, loaded once and shared by its views. */
+export function useNavigationIndexes(session: ReviewSession | null | undefined) {
   const [loaded, setLoaded] = useState<{
     version: string;
     indexes: SourceIndex[];
@@ -89,64 +100,73 @@ export function CodeFlow({
       cancelled = true;
     };
   }, [session?.id, version]);
-  const indexes = loaded?.version === version ? loaded.indexes : undefined;
+  const current = loaded?.version === version ? loaded : undefined;
+  return { indexes: current?.indexes, errors: current?.errors ?? [], version };
+}
+
+/** The methods of code fragments that carry a viewed mark. */
+export function markTargets(entries: ScenarioCodeEntry[], snapshots: Snapshot[]) {
+  return entries.flatMap((entry) => {
+    const snapshot = snapshots.find((item) => item.repoId === entry.evidence.repoId);
+    // Removed-only methods of a comparison open in the saved review; they keep their own mark.
+    return snapshot && !(entry.evidence.side === 'base' && snapshot.reviewBase)
+      ? [{ snapshot, evidence: entry.evidence }]
+      : [];
+  });
+}
+
+/**
+ * Code fragments of one item, one block per method, with diff, comments and navigation.
+ * `current` shows the latest PR version while an older review is open.
+ */
+export function CodeFlow({
+  entries: select,
+  dependency,
+  current = false,
+  requiresIndex = true,
+  loading,
+  empty,
+}: {
+  entries: (snapshots: Snapshot[], indexes: SourceIndex[]) => ScenarioCodeEntry[];
+  /** The item the fragments belong to; they are selected again when it changes. */
+  dependency: unknown;
+  current?: boolean;
+  requiresIndex?: boolean;
+  loading: string;
+  empty: string;
+}) {
+  const workspace = useWorkspace();
+  const session = current ? workspace.sessionData : workspace.session;
+  const navigation = useNavigationIndexes(requiresIndex ? session : undefined);
+  const indexes = requiresIndex ? navigation.indexes : noIndexes;
+  const version = requiresIndex
+    ? navigation.version
+    : (session?.snapshots.map((snapshot) => snapshot.id).join(',') ?? '');
   const entries = useMemo(
     () => (indexes ? select(session?.snapshots ?? [], indexes) : []),
     [dependency, indexes, version],
   );
-  const viewTargets = useMemo(
-    () =>
-      entries.flatMap((entry) => {
-        const snapshot = session?.snapshots.find((item) => item.repoId === entry.evidence.repoId);
-        // Removed-only methods of a comparison open in the saved review; they keep their own mark.
-        return snapshot && !(entry.evidence.side === 'base' && snapshot.reviewBase)
-          ? [{ snapshot, evidence: entry.evidence }]
-          : [];
-      }),
-    [entries, session?.snapshots],
-  );
-  const group = useViewedMethodGroup(
-    viewedLabel ? workspace.sessionData?.id : undefined,
-    viewTargets,
-  );
+  // The methods of one file make one block; the code between them stays folded inside it.
+  const files = useMemo(() => fileBlocks(entries), [entries]);
   return (
     <div className={styles.flow}>
       {!indexes ? (
         <p className={styles.empty}>{loading}</p>
       ) : (
         <>
-          {viewedLabel && group.total > 0 && (
-            <div className={styles.viewedAll}>
-              <label className="source-method-viewed">
-                <input
-                  type="checkbox"
-                  checked={group.viewed === group.total}
-                  ref={(input) => {
-                    if (input) input.indeterminate = group.viewed > 0 && group.viewed < group.total;
-                  }}
-                  disabled={group.saving || group.loading}
-                  onChange={(event) => void group.setViewed(event.target.checked)}
-                />
-                {viewedLabel}
-              </label>
-              <span className={styles.viewedCount}>
-                {group.viewed}/{group.total}
-              </span>
-              {group.error && <span role="alert">{group.error}</span>}
-            </div>
-          )}
-          {loaded?.errors.map((error) => (
+          {navigation.errors.map((error) => (
             <p role="alert" className={styles.empty} key={error}>
               {error}
             </p>
           ))}
           {!entries.length && <p className={styles.empty}>{empty}</p>}
-          {entries.map((entry, index) => (
+          {files.map((entry, index) => (
             <ScenarioCodeBlock
               key={`${version}:${entry.id}`}
               entry={entry}
               ordinal={index + 1}
               current={current}
+              queries={blockQueries(entry, indexes ?? [])}
             />
           ))}
         </>
@@ -155,14 +175,61 @@ export function CodeFlow({
   );
 }
 
+/** One file of a code flow: its methods' ranges shown together, and the methods themselves. */
+export type FileBlock = ScenarioCodeEntry & { methods: ScenarioCodeEntry[] };
+/** Entries grouped by file, in the order their first method appears in the flow. */
+export function fileBlocks(entries: ScenarioCodeEntry[]): FileBlock[] {
+  const files = new Map<string, FileBlock>();
+  for (const entry of entries) {
+    const key = `${entry.evidence.repoId}:${entry.evidence.side}:${entry.evidence.path}`;
+    const file = files.get(key);
+    if (!file) files.set(key, { ...entry, ranges: [...entry.ranges], methods: [entry] });
+    else {
+      file.ranges.push(...entry.ranges);
+      file.label = `${file.label}, ${entry.label}`;
+      file.methods.push(entry);
+    }
+  }
+  return [...files.values()];
+}
+
+/** Lines added and removed inside the ranges shown, as GitHub counts a file. */
+export function rangeStat(file: ChangedFile | undefined, ranges: Evidence[]) {
+  const count = (lines: number[], side: Evidence['side']) =>
+    new Set(
+      lines.filter((line) =>
+        ranges.some(
+          (range) => range.side === side && line >= range.startLine && line <= range.endLine,
+        ),
+      ),
+    ).size;
+  return {
+    added: count(file?.addedLines ?? [], 'head'),
+    removed: count(file?.removedLines ?? [], 'base'),
+  };
+}
+
+/** The query methods among a block's methods, whose SQL the side panel shows. */
+export function blockQueries(block: FileBlock, indexes: SourceIndex[]): IndexedMethod[] {
+  return indexes
+    .flatMap((index) => index.methods)
+    .filter(
+      (method) =>
+        block.methods.some((entry) => overlaps(entry.evidence, method.evidence)) &&
+        isQueryMethod(method),
+    );
+}
+
 function ScenarioCodeBlock({
   entry,
   ordinal,
   current,
+  queries,
 }: {
-  entry: ScenarioCodeEntry;
+  entry: FileBlock;
   ordinal: number;
   current: boolean;
+  queries: IndexedMethod[];
 }) {
   const workspace = useWorkspace();
   const [error, setError] = useState('');
@@ -193,9 +260,43 @@ function ScenarioCodeBlock({
     .split('/')
     .pop()!
     .replace(/\.(java|kt)$/, '');
+  const session = current ? workspace.sessionData : workspace.session;
+  const snapshot = session?.snapshots.find((item) => item.repoId === entry.evidence.repoId);
+  const changed = snapshot?.files.find((file) =>
+    entry.evidence.side === 'head'
+      ? file.path === entry.evidence.path
+      : (file.oldPath ?? file.path) === entry.evidence.path,
+  );
+  // Marking the file viewed marks each of the scenario's methods in it, as the menu counts.
+  const marks = useViewedMethodGroup(
+    workspace.sessionData?.id,
+    useMemo(() => markTargets(entry.methods, session?.snapshots ?? []), [entry, session]),
+  );
+  // A file without parsed methods, such as a template or a component in TypeScript, is marked
+  // viewed as a whole, the same mark "Code and review" shows.
+  const fileMark =
+    marks.total === 0 &&
+    !!workspace.fileViews &&
+    !!snapshot &&
+    !!changed &&
+    !(entry.evidence.side === 'base' && snapshot.reviewBase);
+  const fileViewed = fileMark && workspace.fileViews.isViewed(snapshot!, entry.evidence.path);
+  const viewed = marks.total > 0 ? marks.viewed === marks.total : fileViewed;
+  // Like a viewed file on GitHub, a viewed block folds to its heading until opened again.
+  const [opened, setOpened] = useState(false);
+  const folded = viewed && !opened;
   return (
     <article className={styles.block} aria-label={entry.label}>
       <div className={styles.heading}>
+        <button
+          className={styles.toggle}
+          aria-expanded={!folded}
+          aria-label={folded ? t('Show the code') : t('Hide the code')}
+          onClick={() => setOpened(folded)}
+          disabled={!viewed}
+        >
+          <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={14} />
+        </button>
         <span>{ordinal}</span>
         <h3 title={entry.label}>{className}</h3>
         <button
@@ -204,8 +305,67 @@ function ScenarioCodeBlock({
         >
           {t('Whole file')}
         </button>
+        <span className={styles.spacer} />
+        {snapshot && (
+          <SqlButton
+            methods={queries}
+            onOpen={(method) =>
+              workspace.setSqlTarget({
+                evidence: method.evidence,
+                snapshotId: snapshot.id,
+                versionId: current ? 'current' : (workspace.reviewVersion?.id ?? 'current'),
+              })
+            }
+          />
+        )}
+        <DiffStat {...rangeStat(changed, entry.ranges)} />
+        {marks.total > 0 && (
+          <label className="source-method-viewed">
+            <input
+              type="checkbox"
+              aria-label={t('{0}: viewed', className)}
+              checked={viewed}
+              ref={(input) => {
+                if (input) input.indeterminate = marks.viewed > 0 && !viewed;
+              }}
+              disabled={marks.saving || marks.loading}
+              onChange={(event) => {
+                setOpened(false);
+                void marks.setViewed(event.target.checked);
+              }}
+            />
+            {t('Viewed')}
+          </label>
+        )}
+        {fileMark && (
+          <label className="source-method-viewed">
+            <input
+              type="checkbox"
+              aria-label={t('{0}: viewed', className)}
+              checked={fileViewed}
+              disabled={
+                workspace.fileViews.loading ||
+                workspace.fileViews.isPending(snapshot!, entry.evidence.path)
+              }
+              onChange={(event) => {
+                setOpened(false);
+                void workspace.fileViews.setViewed(
+                  snapshot!,
+                  entry.evidence.path,
+                  event.target.checked,
+                );
+              }}
+            />
+            {t('Viewed')}
+          </label>
+        )}
       </div>
-      {error ? (
+      {marks.error && (
+        <p className={styles.empty} role="alert">
+          {marks.error}
+        </p>
+      )}
+      {folded ? null : error ? (
         <p className={styles.empty} role="alert">
           {error}
         </p>
@@ -230,7 +390,12 @@ function ScenarioCodeBlock({
           }}
         >
           <div className={styles.source} onKeyDownCapture={viewer.sourceKeyboard}>
-            <SourcePanel inline flow ranges={entry.ranges} />
+            <SourcePanel
+              inline
+              flow
+              ranges={entry.ranges.length ? entry.ranges : undefined}
+              strictRanges={entry.strictRanges}
+            />
           </div>
         </WorkspaceContext.Provider>
       )}

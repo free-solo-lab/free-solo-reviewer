@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { CodexAuth, CodexLoginState } from '../shared/model.js';
 import { errorMessage } from '../shared/errors.js';
 import { AppError } from './process.js';
+import { signInOutputHint } from './sign-in-output.js';
 import { t } from '../shared/i18n.js';
 
 const CODE_TIMEOUT_MS = 30_000;
@@ -62,6 +63,7 @@ export class CodexLogin {
     const child = this.tools.spawn(['login', '--device-auth', ...FILE_STORE]);
     this.child = child;
     let output = '';
+    let codeTimer: NodeJS.Timeout | undefined;
     const timer = setTimeout(() => child.kill(), LOGIN_TIMEOUT_MS);
     const code = new Promise<CodexLoginState>((resolve, reject) => {
       const read = (chunk: Buffer) => {
@@ -77,10 +79,16 @@ export class CodexLogin {
       child.on('close', () =>
         reject(new Error(lastLine(output) || t('Codex finished without a sign-in code.'))),
       );
-      setTimeout(
-        () => reject(new Error(t('Codex did not provide a sign-in code.'))),
-        CODE_TIMEOUT_MS,
-      );
+      codeTimer = setTimeout(() => {
+        const hint = signInOutputHint(output);
+        reject(
+          new Error(
+            hint
+              ? t('Codex did not provide a sign-in code. It printed: {0}', hint)
+              : t('Codex did not provide a sign-in code.'),
+          ),
+        );
+      }, CODE_TIMEOUT_MS);
     });
     child.on('close', (exit) => {
       clearTimeout(timer);
@@ -96,6 +104,8 @@ export class CodexLogin {
     } catch (error) {
       this.cancel();
       throw new AppError(t('Could not start the Codex sign-in: {0}', errorMessage(error)), 502);
+    } finally {
+      clearTimeout(codeTimer);
     }
     return this.current;
   }

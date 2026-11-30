@@ -4,6 +4,42 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-11-30
+
+A minor release: an **Interface** section for reviewing the user interface, end-to-end scenarios across services, a scenario's description in the menu beside its code, questions to Codex about selected code, new Codex tasks after a PR is published and a reworked PR dialog. The local Kotlin parser was replaced: saved reviews are indexed again when opened; nothing else needs preparation.
+
+### Added
+
+- An **Interface** section, laid out like the overview: **What the user will see** describes all interface changes in plain words, then the changes one by one, as the user meets them, with their remarks and details that open on click; their code is on the right. Codex writes it after the change cards in new analyses; **Describe the interface** builds it for a saved review.
+- Scenarios of different services that hand over to each other, by an event or a call that lands on another service's entry method, form one end-to-end scenario in the menu, its description, code and diagram. The analysis prompt asks Codex to mark such hand-overs.
+- **Ask Codex** on any selected code: the answer appears under the lines for the reviewer only and never goes to GitHub or into fixes unless you add it there yourself.
+- **Give to Codex** in the Codex window runs a task written in the chat as a Codex step, also after the PR is published. Folders named by full path in a task or an answer, or added under **Codex may also read**, can be read by Codex but never changed.
+- The PR dialog shows a Markdown preview of the description, lets you choose the GitHub account that opens the PR and rename its branch.
+- Scenario code shows one block per file with folds between its methods, a **Viewed** mark per file (also for files without parsed methods, such as templates), an **SQL** button for query methods and a switch for how much unchanged code to show.
+- The **Contracts** page lists changed operations as cards with their request and response and links an operation to the scenario that implements it.
+- The left menu collapses to icons and slides out over the page on hover; the section menu can be resized and hidden to a strip.
+- The overview and the interface section reopen on the item read last in each review.
+- A new review is titled after its first PR by default.
+
+### Changed
+
+- A scenario's description moved into the menu under its card, with what changes and the risks first, remarks that open on click and a note of changes since the last review; the code opens on the right at once. **What changes** is read in the menu too, with the code of all changes on the right.
+- Scenario cards show the risk, the services of the chain, a viewed box and the progress of viewed methods; a click anywhere on a card opens or folds its details.
+- The bar of review versions shows only dates; the code and diagram switch and the diagram controls moved into it, and scenario pages lost their title bar.
+- The PR description holds only what was done, without review notes or the fix log; a prepared PR takes the review's current title and description, and its branch is named after the local branch, with a number when GitHub already has one.
+- The PR dialog looks like the review dialog.
+- Notes of the local parser are grouped into one line with the list of files.
+- Diagrams are more compact; flat menu styling in both themes.
+
+### Fixed
+
+- Kotlin files with trailing commas were read only in part, so code links and diagram steps inside them could be missing; the new Kotlin grammar reads them in full and recovers classes and receivers the old one lost.
+- A comment sent to GitHub appeared twice, once from the draft and once from GitHub, and on the wrong line; comments on several lines now reach GitHub as one multi-line comment.
+- Questions to Codex on code of a comparison with an earlier review failed with "code version not found".
+- Saved diagram steps are checked against the call sites of the same code version.
+- A PR publication stopped after pushing the branch could not be retried with another title, description or account.
+- Sign-in errors show the last line the CLI printed, with one-time codes masked.
+
 ## [0.4.0] — 2026-11-20
 
 A minor release: the PR discussion grouped by GitHub review, approvals from GitHub on the review timeline, merged and closed PRs in the list, one viewed mark for a whole scenario, and a PR review that opens on the PR branch. No changes to the data format.
@@ -147,7 +183,8 @@ The first public alpha. Features, the data format and settings may still change.
 - Replies and reactions for every reviewer comment on the **Comments** page: line comments, conversation comments and review summaries.
 - Secret scanning and `shellcheck` in CI; issue and pull request templates.
 
-[Unreleased]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.2.0...v0.2.1
