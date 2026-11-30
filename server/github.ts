@@ -32,9 +32,11 @@ export interface GitHubGateway {
     reviews?: RemoteReviewDecision[];
   }>;
   findPullRequest?(slug: string, branch: string, base?: string): Promise<PullRequest | undefined>;
+  /** Opens the pull request as `as`, or as the repository's account without it. */
   createPullRequest?(
     slug: string,
     input: { head: string; base: string; title: string; body: string },
+    as?: string,
   ): Promise<PullRequest>;
   listPRs(slug: string): Promise<PullRequest[]>;
   pull(slug: string, number: number): Promise<PullRequest>;
@@ -78,7 +80,15 @@ export interface ReviewPayload {
   commit_id: string;
   body: string;
   event: ReviewAction;
-  comments: { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }[];
+  comments: {
+    path: string;
+    line: number;
+    side: 'LEFT' | 'RIGHT';
+    /** The first line of a comment on several lines. */
+    start_line?: number;
+    start_side?: 'LEFT' | 'RIGHT';
+    body: string;
+  }[];
 }
 export class GitHubApiError extends AppError {
   constructor(
@@ -389,11 +399,14 @@ export class GitHub implements GitHubGateway {
   async createPullRequest(
     slug: string,
     input: { head: string; base: string; title: string; body: string },
+    as?: string,
   ) {
-    const created = await this.api<{ number: number }>(`repos/${slug}/pulls`, {
-      method: 'POST',
-      body: input,
-    });
+    const created = await this.api<{ number: number }>(
+      `repos/${slug}/pulls`,
+      { method: 'POST', body: input },
+      slug,
+      as,
+    );
     return this.pull(slug, created.number);
   }
   user(slug?: string) {

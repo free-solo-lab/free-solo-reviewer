@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import type { CodeCaret } from './code-buffer';
 import {
   domToModel,
+  hiddenLines,
   indentRange,
   modelSelection,
   placeSelection,
@@ -18,6 +19,8 @@ export interface InlineEditing {
   onSave: () => void;
   /** Returns where the caret was at that version. */
   onUndo?: (redo: boolean) => CodeCaret | undefined;
+  /** Shows lines an edit would touch that are folded away; the edit itself is not made. */
+  onReveal?: (lines: number[]) => void;
 }
 const caretAt = (caret: CodeCaret): CodePosition => ({ line: caret.line, offset: caret.start });
 
@@ -47,9 +50,22 @@ export function useEditableCode(root: RefObject<HTMLDivElement | null>, editing?
       pending.current = { from, to };
       latest.current?.onEdit(chunks, { line: from.line, start: from.offset, end: from.offset });
     };
+    /** Code that is not on screen is never changed: it is revealed instead, for a second try. */
+    const revealHidden = (from: CodePosition, to: CodePosition) => {
+      const current = latest.current;
+      if (!current) return true;
+      const hidden = hiddenLines(
+        current.chunks,
+        from,
+        to,
+        (line) => !!element.querySelector(`[data-edit-line="${line}"]`),
+      );
+      if (hidden.length) current.onReveal?.(hidden);
+      return hidden.length > 0;
+    };
     const replace = (text: string, from: CodePosition, to: CodePosition) => {
       const current = latest.current;
-      if (!current) return;
+      if (!current || revealHidden(from, to)) return;
       const result = replaceRange(current.chunks, from, to, text);
       apply(result.chunks, caretAt(result.caret));
     };
@@ -129,6 +145,7 @@ export function useEditableCode(root: RefObject<HTMLDivElement | null>, editing?
         if (!selection) return;
         const { from, to } = selection;
         if (selection.collapsed && !event.shiftKey) return replace('    ', from, to);
+        if (revealHidden(from, to)) return;
         const chunks = indentRange(current.chunks, from, to, event.shiftKey);
         const length = (line: number) => visibleText(chunks[line - 1] ?? '').length;
         apply(chunks, { line: from.line, offset: 0 }, { line: to.line, offset: length(to.line) });

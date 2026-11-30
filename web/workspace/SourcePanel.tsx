@@ -17,9 +17,16 @@ import {
 import { errorMessage } from '../../shared/errors';
 import { t } from '../../shared/i18n';
 import { reviewSnapshotId } from '../../shared/review-timeline';
+import { questionsAtLine } from '../../shared/code-questions';
+import { useCodeQuestions } from '../useCodeQuestions';
+import { CodeQuestionCard } from './CodeQuestionCard';
 
-/** The addressee chosen last stays for the next comment, e.g. a series of tasks for Codex. */
-let lastForCodex = false;
+/**
+ * Who a note on selected code is for: the review, a task for Codex fixes, or a question Codex
+ * answers for the reviewer alone. The choice stays for the next note, e.g. a series of tasks.
+ */
+type Recipient = 'review' | 'codex' | 'question';
+let lastRecipient: Recipient = 'review';
 /** Keep the warning active even when the user leaves the code page with pending edits. */
 export function useCodeEditsWarning() {
   useEffect(() => {
@@ -46,21 +53,27 @@ export function SourcePanel({
   actions,
   inline = false,
   ranges,
+  strictRanges,
   flow = false,
 }: {
   actions?: ReactNode;
   inline?: boolean;
   ranges?: Evidence[];
+  strictRanges?: boolean;
   flow?: boolean;
 }) {
   const commentFieldId = useId();
-  const [forCodex, setForCodexState] = useState(lastForCodex);
+  const [recipient, setRecipientState] = useState<Recipient>(lastRecipient);
+  const forCodex = recipient === 'codex';
+  const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState('');
   const [buffer, setBuffer] = useState<{ key: string; value: CodeBuffer } | null>(null);
   const [editError, setEditError] = useState('');
   const [switching, setSwitching] = useState(false);
-  const setForCodex = (value: boolean) => {
-    lastForCodex = value;
-    setForCodexState(value);
+  const setRecipient = (value: Recipient) => {
+    lastRecipient = value;
+    setRecipientState(value);
+    setAskError('');
   };
   const {
     sessionData,
@@ -95,7 +108,38 @@ export function SourcePanel({
     sourceBack,
     addComment,
     navigatePreviousCode,
+    setSqlTarget,
   } = useWorkspace();
+  const codeQuestions = useCodeQuestions(sessionData?.id);
+  // Questions about this file in this code version, shown under the lines they ask about.
+  const fileQuestions = codeQuestions.questions.filter(
+    (question) =>
+      !!source &&
+      question.snapshotId === sourceSnapshot?.id &&
+      question.evidence.repoId === source.evidence.repoId &&
+      question.evidence.path === source.evidence.path,
+  );
+  const askCodex = async (evidence: Evidence, text: string) => {
+    if (!sourceSnapshot) return false;
+    setAsking(true);
+    setAskError('');
+    try {
+      await codeQuestions.ask({ snapshotId: sourceSnapshot.id, evidence, question: text });
+      return true;
+    } catch (error) {
+      setAskError(errorMessage(error));
+      return false;
+    } finally {
+      setAsking(false);
+    }
+  };
+  /** Opens the comment form on the question's fragment, for the review or for Codex fixes. */
+  const writeFrom = (evidence: Evidence, to: Recipient) => {
+    if (!source) return;
+    setRecipient(to);
+    setComment('');
+    setSource({ ...source, selection: evidence });
+  };
   const fileKey = source
     ? `${sessionData?.id}:${sourceSnapshot?.id}:${source.evidence.repoId}:${source.evidence.path}`
     : '';
@@ -212,16 +256,18 @@ export function SourcePanel({
       <div className="view-switch" role="radiogroup" aria-label={t('Comment recipient')}>
         {(
           [
-            [false, t('In the review')],
-            [true, t('For Codex')],
+            ['review', t('In the review'), t('A comment of your review on GitHub')],
+            ['codex', t('For Codex'), t('A task for Codex fixes')],
+            ['question', t('Ask Codex'), t('Codex explains the code to you; nothing is sent')],
           ] as const
-        ).map(([value, label]) => (
+        ).map(([value, label, title]) => (
           <button
-            key={label}
+            key={value}
             role="radio"
-            aria-checked={forCodex === value}
-            className={forCodex === value ? 'active' : undefined}
-            onClick={() => setForCodex(value)}
+            title={title}
+            aria-checked={recipient === value}
+            className={recipient === value ? 'active' : undefined}
+            onClick={() => setRecipient(value)}
           >
             {label}
           </button>
@@ -231,19 +277,44 @@ export function SourcePanel({
         id={commentFieldId}
         value={comment}
         onChange={(e) => setComment(e.target.value)}
-        placeholder={forCodex ? t('What should Codex fix here…') : t('Describe the remark…')}
+        placeholder={
+          recipient === 'question'
+            ? t('What should Codex explain here…')
+            : forCodex
+              ? t('What should Codex fix here…')
+              : t('Describe the remark…')
+        }
       />
+      {askError && (
+        <p className="source-comment-error" role="alert">
+          {askError}
+        </p>
+      )}
       <button
         className="primary"
-        disabled={!comment.trim()}
+        disabled={!comment.trim() || asking}
         onClick={() => {
+          if (recipient === 'question') {
+            void askCodex(sourceSelection!, comment.trim()).then((sent) => {
+              if (!sent) return;
+              setComment('');
+              setSource({ ...source, selection: undefined });
+            });
+            return;
+          }
           if (addComment(comment, sourceSelection!, forCodex)) {
             setComment('');
             setSource({ ...source, selection: undefined });
           }
         }}
       >
-        {forCodex ? t('Add to the Codex plan') : t('Add to draft')}
+        {recipient === 'question'
+          ? asking
+            ? t('Sending…')
+            : t('Ask Codex')
+          : forCodex
+            ? t('Add to the Codex plan')
+            : t('Add to draft')}
       </button>
     </div>
   ) : null;
@@ -344,7 +415,38 @@ export function SourcePanel({
         </p>
       )}
       <SourceCode
+        onSqlSelect={
+          sourceSnapshot
+            ? (evidence) =>
+                setSqlTarget({
+                  evidence,
+                  snapshotId: sourceSnapshot.id,
+                  versionId: source.versionId ?? 'current',
+                })
+            : undefined
+        }
+        annotations={{
+          has: (line) => questionsAtLine(fileQuestions, line).length > 0,
+          at: (line) =>
+            questionsAtLine(fileQuestions, line).map((question) => (
+              <CodeQuestionCard
+                key={question.id}
+                question={question}
+                onComment={
+                  sourceReadOnly ? undefined : () => writeFrom(question.evidence, 'review')
+                }
+                onTask={sourceReadOnly ? undefined : () => writeFrom(question.evidence, 'codex')}
+                onAgain={() =>
+                  void codeQuestions
+                    .remove(question.id)
+                    .then(() => askCodex(question.evidence, question.question))
+                }
+                onDelete={() => void codeQuestions.remove(question.id)}
+              />
+            )),
+        }}
         ranges={ranges}
+        strictRanges={strictRanges}
         autoScroll={!flow}
         changeNavigation={!flow}
         toolbarActions={

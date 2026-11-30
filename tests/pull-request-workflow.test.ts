@@ -66,7 +66,11 @@ it('publishes only captured reviewed paths, recovers an uncertain request withou
   expect(preview.files).toContain('reviewed.txt');
   await writeFile(join(f.repo.path, 'unrelated.txt'), 'Never publish this\n');
   await git(f.repo.path, ['add', 'unrelated.txt']);
-  const input = { previewId: preview.id, title: preview.title, body: preview.body };
+  const input: Record<string, string> = {
+    previewId: preview.id,
+    title: preview.title,
+    body: preview.body,
+  };
   const create = () =>
     app.inject({
       method: 'POST',
@@ -84,7 +88,11 @@ it('publishes only captured reviewed paths, recovers an uncertain request withou
   let remote: PullRequest | undefined;
   const find = vi.fn(async () => remote);
   const publish = vi.fn(
-    async (_slug: string, data: { head: string; base: string; title: string; body: string }) => {
+    async (
+      _slug: string,
+      data: { head: string; base: string; title: string; body: string },
+      _as?: string,
+    ) => {
       const sha = store.pullRequestPreview(preview.id)!.commit!;
       await git(f.repo.path, ['push', 'origin', `${sha}:refs/pull/13/head`]);
       remote = {
@@ -101,9 +109,18 @@ it('publishes only captured reviewed paths, recovers an uncertain request withou
     },
   );
   Object.assign(f.github, { findPullRequest: find, createPullRequest: publish });
+  // The account chosen in the dialog opens the pull request; one gh is not signed in to cannot.
+  Object.assign(f.github, {
+    accounts: async () => ({ active: 'reviewer', accounts: ['reviewer', 'release-bot'] }),
+  });
+  input.githubUser = 'stranger';
+  expect((await create()).statusCode).toBeGreaterThanOrEqual(400);
+  expect(publish).not.toHaveBeenCalled();
+  input.githubUser = 'release-bot';
   const uncertain = await create();
   expect(uncertain.statusCode).toBeGreaterThanOrEqual(400);
   expect(publish).toHaveBeenCalledTimes(1);
+  expect(publish.mock.calls[0][2]).toBe('release-bot');
   expect(store.pullRequestPreview(preview.id)?.state).toBe('uncertain');
   const recovered = await create();
   expect(recovered.statusCode, recovered.body).toBe(200);

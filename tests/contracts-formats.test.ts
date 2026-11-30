@@ -47,3 +47,28 @@ it('extracts changed Thrift, protobuf, grammar and split OpenAPI models without 
   expect(contracts[3].source?.patch).toContain('userId');
   expect(contracts.every((c) => !c.reconstructed && c.evidence.length)).toBe(true);
 });
+
+it('finds the HTTP route of a changed path fragment in an unchanged OpenAPI root', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'contract-routes-'));
+  roots.push(root);
+  const path = 'openapi/paths/order.yaml';
+  const spec = 'openapi/openapi.yaml';
+  await mkdir(join(root, 'openapi', 'paths'), { recursive: true });
+  await writeFile(
+    join(root, spec),
+    'openapi: 3.0.0\npaths:\n  /orders:\n    $ref: ./paths/order.yaml\n',
+  );
+  await writeFile(
+    join(root, path),
+    'post:\n  operationId: createOrder\n  responses:\n    201: { description: Created }\n',
+  );
+  const [contract] = await extractContracts({
+    repoId: 'r',
+    headDir: root,
+    baseDir: root,
+    headFiles: [spec, path],
+    baseFiles: [spec],
+    files: [{ path, status: 'A' }],
+  } as Snapshot);
+  expect(contract.openApiPaths).toEqual({ before: [], after: ['/orders'] });
+});

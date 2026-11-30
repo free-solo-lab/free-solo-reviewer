@@ -1,21 +1,25 @@
 import type { Contract } from './model.js';
 import { t, tc } from './i18n.js';
 /** Small structural fallback. Model-written change cards remain the preferred explanation. */
-const tokens = (text: string) =>
+const tokenMatches = (text: string) =>
   [
     ...text.matchAll(
       /\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_]\w*|\d+|[^\s]/g,
     ),
-  ]
-    .map((m) => m[0])
-    .filter((t) => !/^(\/\/|\/\*|#)/.test(t));
+  ].filter((match) => !/^(\/\/|\/\*|#)/.test(match[0]));
+const tokens = (text: string) => tokenMatches(text).map((match) => match[0]);
 const identifier = (value = '') => /^[A-Za-z_]\w*$/.test(value);
 interface Definition {
   kind: string;
   body: string[];
+  source: string;
+  start: number;
+  end: number;
+  tokenOffsets: number[];
 }
-function definitions(text: string) {
-  const parts = tokens(text),
+export function contractDefinitions(text: string) {
+  const matches = tokenMatches(text),
+    parts = matches.map((match) => match[0]),
     result = new Map<string, Definition>();
   for (let i = 0; i < parts.length; i++) {
     if (
@@ -33,6 +37,7 @@ function definitions(text: string) {
       !identifier(parts[i + 1])
     )
       continue;
+    const declaration = i;
     const kind = parts[i],
       name = parts[++i];
     let start = i + 1;
@@ -45,7 +50,15 @@ function definitions(text: string) {
       if (parts[end] === '}') depth--;
       end++;
     }
-    if (!depth) result.set(name, { kind, body: parts.slice(start + 1, end - 1) });
+    if (!depth)
+      result.set(name, {
+        kind,
+        body: parts.slice(start + 1, end - 1),
+        source: text.slice(matches[start].index + 1, matches[end - 1].index),
+        start: matches[declaration].index,
+        end: matches[end - 1].index,
+        tokenOffsets: matches.slice(start + 1, end - 1).map((match) => match.index),
+      });
   }
   return result;
 }
@@ -103,7 +116,7 @@ export function contractSourceSummary(
   if (before === null) {
     if (format === 'antlr')
       return [t('Added a language description and expression parsing rules.')];
-    const names = [...definitions(after ?? '').keys()];
+    const names = [...contractDefinitions(after ?? '').keys()];
     return [
       t('Added a new contract{0}.', names.length ? t(' with definitions {0}', list(names)) : ''),
     ];
@@ -116,8 +129,8 @@ export function contractSourceSummary(
     ];
   if (tokens(before).join(' ') === tokens(after).join(' '))
     return [t('Contract comments or formatting refined; API and model definitions are unchanged.')];
-  const previous = definitions(before),
-    current = definitions(after),
+  const previous = contractDefinitions(before),
+    current = contractDefinitions(after),
     summary: string[] = [];
   const addedModels: string[] = [],
     removedModels: string[] = [];

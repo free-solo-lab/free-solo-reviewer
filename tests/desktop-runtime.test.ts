@@ -148,7 +148,6 @@ it.each(['arm64', 'x64'])(
     ).toBeTruthy();
     expect((await readdir(join(root, 'node_modules/tree-sitter-wasms/out'))).sort()).toEqual([
       'tree-sitter-java.wasm',
-      'tree-sitter-kotlin.wasm',
     ]);
     expect(await readFile(join(root, 'node_modules/node-pty/LICENSE'), 'utf8')).toBe('fixture');
     expect(await readFile(join(root, 'node_modules/tree-sitter-wasms/LICENSE'), 'utf8')).toBe(
@@ -157,8 +156,51 @@ it.each(['arm64', 'x64'])(
   },
 );
 
+/** A source checkout with the Kotlin grammar package, its native binding included. */
+async function checkout() {
+  const source = await temporary();
+  const grammar = 'node_modules/@tree-sitter-grammars/tree-sitter-kotlin';
+  await put(
+    source,
+    `${grammar}/package.json`,
+    JSON.stringify({
+      name: '@tree-sitter-grammars/tree-sitter-kotlin',
+      version: '1.1.0',
+      license: 'MIT',
+      main: 'bindings/node',
+      dependencies: { 'node-gyp-build': '4' },
+    }),
+  );
+  await put(source, `${grammar}/tree-sitter-kotlin.wasm`, 'grammar');
+  await put(source, `${grammar}/LICENSE`);
+  await put(source, `${grammar}/prebuilds/darwin-arm64/kotlin.node`);
+  return source;
+}
+
+it('ships only the compiled Kotlin grammar, without its native binding and dependencies', async () => {
+  const root = await temporary();
+  vi.mocked(command).mockImplementation(async () => {
+    await nativeAssets(root);
+    return '';
+  });
+  await installRuntimeDependencies(root, await files(), 'arm64', await checkout());
+  const grammar = join(root, 'node_modules/@tree-sitter-grammars/tree-sitter-kotlin');
+  expect((await readdir(grammar)).sort()).toEqual([
+    'LICENSE',
+    'package.json',
+    'tree-sitter-kotlin.wasm',
+  ]);
+  expect(JSON.parse(await readFile(join(grammar, 'package.json'), 'utf8'))).toEqual({
+    name: '@tree-sitter-grammars/tree-sitter-kotlin',
+    version: '1.1.0',
+    license: 'MIT',
+  });
+  expect(await readFile(join(grammar, 'tree-sitter-kotlin.wasm'), 'utf8')).toBe('grammar');
+});
+
 it('replaces an old dependency cache, reuses the new one, and reinstalls when the manifest changes', async () => {
   const root = await temporary();
+  const source = await checkout();
   const config = await files();
   await put(root, '.dependencies', 'old unfiltered cache');
   vi.mocked(command).mockImplementation(async () => {
@@ -166,17 +208,17 @@ it('replaces an old dependency cache, reuses the new one, and reinstalls when th
     await nativeAssets(root);
     return '';
   });
-  await installRuntimeDependencies(root, config, 'arm64');
+  await installRuntimeDependencies(root, config, 'arm64', source);
   expect(command).toHaveBeenCalledTimes(1);
   expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(config.manifest);
   expect(await readFile(join(root, 'package-lock.json'), 'utf8')).toBe(config.lock);
-  await installRuntimeDependencies(root, config, 'arm64');
+  await installRuntimeDependencies(root, config, 'arm64', source);
   expect(command).toHaveBeenCalledTimes(1);
   const next = {
     ...config,
     manifest: JSON.stringify({ ...JSON.parse(config.manifest), version: '9.9.9' }),
   };
-  await installRuntimeDependencies(root, next, 'arm64');
+  await installRuntimeDependencies(root, next, 'arm64', source);
   expect(command).toHaveBeenCalledTimes(2);
 });
 
@@ -184,9 +226,9 @@ it('does not mark a failed dependency installation as reusable', async () => {
   const root = await temporary();
   await put(root, '.dependencies', 'old cache');
   vi.mocked(command).mockRejectedValue(new Error('installation failed'));
-  await expect(installRuntimeDependencies(root, await files(), 'arm64')).rejects.toThrow(
-    'installation failed',
-  );
+  await expect(
+    installRuntimeDependencies(root, await files(), 'arm64', await checkout()),
+  ).rejects.toThrow('installation failed');
   await expect(readFile(join(root, '.dependencies'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 

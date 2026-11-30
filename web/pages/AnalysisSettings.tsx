@@ -13,6 +13,7 @@ import {
 import {
   analysisPipeline,
   CONTINUATION_PROMPT,
+  QUESTION_PROMPT,
   type PipelineStage,
 } from '../../shared/analysis-pipeline';
 import { errorMessage } from '../../shared/errors';
@@ -76,9 +77,11 @@ export function AnalysisSettings() {
   const stagesOf = (id: PromptId) =>
     id === CONTINUATION_PROMPT
       ? [t('On continuation')]
-      : analysisPipeline
-          .filter((stage) => stage.prompts.some((p) => p.id === id))
-          .map((stage) => t(stage.title));
+      : id === QUESTION_PROMPT
+        ? [t('On request')]
+        : analysisPipeline
+            .filter((stage) => stage.prompts.some((p) => p.id === id))
+            .map((stage) => t(stage.title));
   const chip = (id: PromptId) => {
     const value = prompt(id);
     return (
@@ -178,6 +181,10 @@ export function AnalysisSettings() {
       <p className={cx(styles.muted, styles.continuation)}>
         {t('When an interrupted stage resumes, its request starts with')}{' '}
         {chip(CONTINUATION_PROMPT)}
+      </p>
+      <p className={cx(styles.muted, styles.continuation)}>
+        {t('A question about selected code, outside the analysis, is sent with')}{' '}
+        {chip(QUESTION_PROMPT)}
       </p>
       {opened && (
         <PromptDrawer

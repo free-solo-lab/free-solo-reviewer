@@ -1,11 +1,16 @@
 import { expect, it } from 'vitest';
-import { analysisPipeline, CONTINUATION_PROMPT } from '../shared/analysis-pipeline';
+import {
+  analysisPipeline,
+  CONTINUATION_PROMPT,
+  QUESTION_PROMPT,
+} from '../shared/analysis-pipeline';
 import { optionalSteps } from '../shared/analysis-steps';
 import { promptTemplates } from '../shared/prompt-templates';
 
 it('shows every prompt and every switchable stage on the analysis scheme', () => {
   const shown = new Set([
     CONTINUATION_PROMPT,
+    QUESTION_PROMPT,
     ...analysisPipeline.flatMap((stage) => stage.prompts.map((prompt) => prompt.id)),
   ]);
   expect(promptTemplates.map((prompt) => prompt.id).filter((id) => !shown.has(id))).toEqual([]);

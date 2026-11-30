@@ -1,8 +1,9 @@
 .scroll {
+  /* Keeps every date readable; the page controls move under it when the bar is narrow. */
+  flex: 1 1 auto;
+  max-width: 100%;
   overflow-x: auto;
-  border-top: 1px solid var(--border);
-  background: var(--paper);
-  padding: 5px 12px 6px;
+  padding: 5px 0 6px;
 }
 .timeline {
   width: calc(var(--points) * 132px);
@@ -11,42 +12,38 @@
   position: relative;
   user-select: none;
 }
-.labels,
 .dates {
   display: grid;
   grid-template-columns: repeat(var(--points), minmax(0, 1fr));
   text-align: center;
-  gap: 0;
   font-size: 11px;
   line-height: 15px;
+  color: var(--muted);
 }
-.labels > div {
+.dates > * {
   min-width: 0;
-}
-.labels button {
-  font-size: 11px;
-  line-height: 15px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-2);
-  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.labels button:hover {
+.dates button {
+  font: inherit;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  justify-self: center;
+  max-width: 100%;
+}
+.dates button:hover:not(:disabled) {
   background: var(--hover);
-}
-.labels strong {
-  font-size: 11px;
-  line-height: 15px;
-  font-weight: 600;
   color: var(--text);
-  white-space: nowrap;
 }
-.labels [data-selected='true'] button {
+.dates button:active {
+  transform: none;
+}
+.dates [data-selected='true'] {
   color: var(--text);
 }
 .axis {
@@ -232,12 +229,6 @@ input.handle {
   pointer-events: none;
   z-index: 3;
 }
-.dates {
-  margin-top: 0;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 15px;
-}
 .decision {
   position: absolute;
   z-index: 4;
@@ -273,7 +264,7 @@ input.handle {
   white-space: nowrap;
 }
 @media (pointer: coarse) {
-  .labels button {
+  .dates button {
     min-height: 30px;
   }
   .axis,

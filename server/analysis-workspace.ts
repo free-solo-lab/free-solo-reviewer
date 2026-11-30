@@ -66,6 +66,7 @@ export async function prepareAnalysisWorkspace(home: string, input: AnalysisInpu
   // One diff per changed file under its short id, read on demand, never embedded in the prompt.
   const refs = stageRefs(input);
   const ref = (evidence: Evidence) => toRef(evidence, refs);
+  const rootRef = (id: string) => [...(refs.roots ?? [])].find(([, root]) => root === id)?.[0];
   await mkdir(join(root, 'diffs'), { recursive: true, mode: 0o700 });
   const files = [];
   for (const [id, file] of refs.files) {
@@ -138,6 +139,7 @@ export async function prepareAnalysisWorkspace(home: string, input: AnalysisInpu
       ? {
           scenarioRoots: stageRoots(input).map((root) => ({
             id: root.id,
+            ref: rootRef(root.id),
             name: root.name,
             at: ref(root.evidence),
             chain: [...(refs.edges?.values() ?? [])]
@@ -147,6 +149,10 @@ export async function prepareAnalysisWorkspace(home: string, input: AnalysisInpu
                   `${edge.id} ${edge.caller} -> ${edge.callee} at ${ref(edge.evidence[0])}${edge.kind === 'database' ? ' database' : ''}${edge.changed ? ' changed' : ''}`,
               ),
           })),
+          // Entries outside this request that a step may still hand over to.
+          otherEntries: handOverRoots(input)
+            .filter((root) => !stageRoots(input).some((item) => item.id === root.id))
+            .map((root) => ({ ref: rootRef(root.id), name: root.name, at: ref(root.evidence) })),
         }
       : {}),
     ...(stage === 'review' && input.changeCards?.length
@@ -190,15 +196,29 @@ export function stageSnapshots(input: AnalysisInput) {
 }
 const stageRoots = (input: AnalysisInput) =>
   input.scenariosOnly ?? scenarioRoots(stageSnapshots(input), input.indexes);
+/**
+ * Every entry method a step may hand over to: the requested ones first, then the ones that
+ * already have a scenario, so a new chain can name a receiver built earlier.
+ */
+const handOverRoots = (input: AnalysisInput) => [
+  ...new Map(
+    [...stageRoots(input), ...scenarioRoots(stageSnapshots(input), input.indexes)].map((root) => [
+      root.id,
+      root,
+    ]),
+  ).values(),
+];
 /** The short file ids and scenario edges the workspace and the model's answer share. */
 export function stageRefs(input: AnalysisInput) {
   const snapshots = stageSnapshots(input);
   const refs = wireRefs(snapshots);
   const stage = analysisStage(input);
-  if (stage === 'review' || stage === 'scenarios')
+  if (stage === 'review' || stage === 'scenarios') {
     refs.edges = new Map(
       scenarioSkeletons(stageRoots(input), snapshots, input.indexes).map((edge) => [edge.id, edge]),
     );
+    refs.roots = new Map(handOverRoots(input).map((root, i) => [`R${i + 1}`, root.id]));
+  }
   if (stage === 'database')
     refs.methods = (input.sqlTargets ?? []).map((method) => method.evidence);
   return refs;

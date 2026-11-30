@@ -26,9 +26,12 @@ const SHOWN = 8;
 export function ChangeCards({
   cards,
   title = t('Changes'),
+  heading = true,
 }: {
   cards: ChangeCard[];
   title?: string;
+  /** False where the menu row above already names the list. */
+  heading?: boolean;
 }) {
   const { openSource, matches } = useWorkspace();
   const [all, setAll] = useState(false);
@@ -39,9 +42,11 @@ export function ChangeCards({
   const shown = all ? visible : visible.slice(0, SHOWN);
   return (
     <section aria-label={title}>
-      <h3 className={styles.title}>
-        {title} <span>{visible.length}</span>
-      </h3>
+      {heading && (
+        <h3 className={styles.title}>
+          {title} <span>{visible.length}</span>
+        </h3>
+      )}
       <ul className={styles.list}>
         {shown.map((card) => (
           <li key={card.id}>

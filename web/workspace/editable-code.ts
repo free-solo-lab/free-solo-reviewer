@@ -63,6 +63,23 @@ export function step(chunks: string[], at: CodePosition, direction: -1 | 1): Cod
   return at;
 }
 
+/**
+ * Lines an edit between two positions would change although they are not on screen: folded
+ * unchanged code or a collapsed method. Lines already joined into another one hold no text.
+ */
+export function hiddenLines(
+  chunks: string[],
+  from: CodePosition,
+  to: CodePosition,
+  shown: (line: number) => boolean,
+) {
+  const [a, b] = ordered(from, to);
+  const hidden: number[] = [];
+  for (let line = a.line; line <= b.line; line++)
+    if (chunks[line - 1] && !shown(line)) hidden.push(line);
+  return hidden;
+}
+
 /** Adds or removes one indent on every line touched by the selection, keeping line anchors. */
 export function indentRange(
   chunks: string[],

@@ -1,3 +1,4 @@
+import type { CodeQuestion } from '../shared/code-questions.js';
 import { DatabaseSync } from 'node:sqlite';
 import type { PromptOverrides } from '../shared/prompt-templates.js';
 import type { OnDemandStep, OptionalStep } from '../shared/analysis-steps.js';
@@ -280,6 +281,7 @@ export class Store {
     try {
       const remove = this.db.prepare('DELETE FROM objects WHERE kind=? AND id=?');
       for (const draft of this.drafts(id)) remove.run('draft', `${id}:${draft.snapshotId}`);
+      for (const question of this.codeQuestions(id)) remove.run('code-question', question.id);
       for (const capture of this.list<SqlCapture>('sql-capture').filter(
         (item) => item.sessionId === id,
       ))
@@ -336,6 +338,15 @@ export class Store {
   }
   deleteViewedFile(id: string) {
     this.db.prepare('DELETE FROM objects WHERE kind=? AND id=?').run('viewed-file', id);
+  }
+  codeQuestions(sessionId: string) {
+    return this.list<CodeQuestion>('code-question').filter((item) => item.sessionId === sessionId);
+  }
+  saveCodeQuestion(question: CodeQuestion) {
+    this.put('code-question', question.id, question);
+  }
+  deleteCodeQuestion(id: string) {
+    this.db.prepare('DELETE FROM objects WHERE kind=? AND id=?').run('code-question', id);
   }
   draft(sessionId: string, snapshotId: string) {
     return this.get<ReviewDraft>('draft', `${sessionId}:${snapshotId}`);

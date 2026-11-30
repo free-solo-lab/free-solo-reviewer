@@ -103,6 +103,18 @@ const paths = {
   chevronDown: <path d="m6 9 6 6 6-6" />,
   chevronUp: <path d="m18 15-6-6-6 6" />,
   chevronRight: <path d="m9 18 6-6-6-6" />,
+  panelClose: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 3v18M16 15l-3-3 3-3" />
+    </>
+  ),
+  panelOpen: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 3v18M14 9l3 3-3 3" />
+    </>
+  ),
   arrowUp: <path d="M12 19V5M5 12l7-7 7 7" />,
   // GitHub's diff expanders: an arrow towards the hidden code over a dotted edge.
   foldUp: <path d="M12 15V4M7 9l5-5 5 5M4 20h1M9.5 20h1M13.5 20h1M19 20h1" />,

@@ -12,12 +12,15 @@ import { ChangesSinceReview } from './ChangesSinceReview';
 import { ChangeCards } from './ChangeCards';
 import { ScenarioDiagram, hasDiagram } from './ScenarioDiagram';
 import styles from './OverviewPage.module.css';
-import { ScenarioCode } from './ScenarioCode';
+import { ChangesCode, ScenarioCode, markTargets, useNavigationIndexes } from './ScenarioCode';
+import { scenarioCodeEntries } from '../../shared/scenario-code';
+import { useViewedMethodGroup } from '../useViewedMethods';
 import { inAllLanguages, startsLike, t } from '../../shared/i18n';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useStepSettings } from '../queries';
 import { missingScenarios, scenarioRoots } from '../../shared/scenario-coverage';
 import { reviewScopeSnapshots } from '../../shared/analysis-scope';
+import { linkScenarios } from '../../shared/scenario-flows';
 
 /** An entry method without a diagram is addressed as a scenario with this prefix. */
 const ROOT = 'root:';
@@ -44,6 +47,7 @@ export function OverviewPage() {
     missingScenarioRoots,
     scenarioMenuUpdates,
     showScenarioUpdates,
+    openSource,
   } = useWorkspace();
   const diagramsOnRequest = !!useStepSettings().data?.onDemand.includes('scenarios');
   // Once the requested diagram is built, its entry method opens as the new scenario.
@@ -59,11 +63,43 @@ export function OverviewPage() {
   useEffect(() => {
     if (builtScenario) setScenarioId(builtScenario.id);
   }, [builtScenario?.id]);
-  if (!session) return null;
   // After a re-review the overview is about what changed since then, unless an older version
   // was picked explicitly.
-  const followUpMode = !!session.update && (!revisionId || revisionId === 'current');
+  const followUpMode = !!session?.update && (!revisionId || revisionId === 'current');
   const shown = followUpMode && liveRun?.result.followUp ? liveRun.result : result;
+  // Scenarios of several services that hand over to each other are one end-to-end scenario.
+  const linked = useMemo(
+    () =>
+      shown && session
+        ? linkScenarios(
+            shown.scenarios,
+            shown.indexes.length ? shown.indexes : (result?.indexes ?? []),
+            session.snapshots,
+          )
+        : undefined,
+    [shown?.scenarios, shown?.indexes, result?.indexes, session?.snapshots],
+  );
+  // How much of each scenario's changed code is marked viewed, counted on the same PR version
+  // its code view shows: the latest one after a re-review.
+  const codeSession = shown !== result ? sessionData : session;
+  const { indexes: navigation } = useNavigationIndexes(codeSession);
+  const codeTargets = useMemo(
+    () =>
+      new Map(
+        (linked?.scenarios ?? []).map((scenario) => [
+          scenario.id,
+          navigation && codeSession
+            ? markTargets(
+                scenarioCodeEntries(scenario, codeSession.snapshots, navigation),
+                codeSession.snapshots,
+              )
+            : [],
+        ]),
+      ),
+    [linked, navigation, codeSession?.snapshots],
+  );
+  const marks = useViewedMethodGroup(sessionData?.id, [...codeTargets.values()].flat());
+  if (!session) return null;
   const shownRun = shown === result ? session.run : liveRun;
   // A failure note left by an earlier attempt is obsolete once the analysis has completed.
   const gaps = (shown?.gaps ?? []).filter(
@@ -93,14 +129,33 @@ export function OverviewPage() {
       summary={shown.summary}
       title={followUpMode ? t('Changes since the review') : undefined}
       intro={followUpMode ? <ChangesSinceReview /> : undefined}
-      scenarios={shown.scenarios}
+      scenarios={linked?.scenarios ?? shown.scenarios}
+      linked={linked}
+      findings={shown.findings}
+      progress={(scenario) =>
+        navigation && !marks.loading
+          ? marks.progress(codeTargets.get(scenario.id) ?? [])
+          : undefined
+      }
+      onViewed={(scenario, viewed) =>
+        void marks.setViewed(viewed, codeTargets.get(scenario.id) ?? [])
+      }
+      onOpen={(ref) => void openSource(ref, reviewVersion?.id ?? 'current')}
+      changesCode={
+        <ChangesCode
+          title={followUpMode ? t('Changes since the review') : t('What changes')}
+          // The review in view: after a re-review it holds only what changed since the last one.
+          current={false}
+        />
+      }
       snapshots={session.snapshots}
       service={service}
       onService={setService}
       changes={scenarioMenuUpdates}
       showingPrevious={!!reviewVersion && shown === result}
       onLatest={showScenarioUpdates}
-      selectedId={scenarioId}
+      // A link to one part of a flow opens the whole flow.
+      selectedId={linked?.flowOf.get(scenarioId) ?? scenarioId}
       onSelect={setScenarioId}
       view={scenarioView}
       onView={setScenarioView}

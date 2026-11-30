@@ -24,6 +24,8 @@ export interface WireRefs {
   edges?: Map<string, SkeletonEdge>;
   /** Methods the SQL stage asks about; a query points at the lines inside one of them. */
   methods?: Evidence[];
+  /** Short refs of entry methods ("R1"); a step names the entry it hands over to. */
+  roots?: Map<string, string>;
 }
 
 /** Numbers the changed files of a review in a stable order; the same input gives the same ids. */
@@ -143,6 +145,7 @@ export const wireSchema = z.object({
           change: step.change,
           branch: z.string(),
           evidence: refList,
+          next: z.string(),
         }),
       ),
     }),
@@ -199,19 +202,27 @@ export function fromWire(raw: unknown, refs: WireRefs): unknown {
       evidence: expand((finding as { evidence?: unknown }).evidence),
     })),
     scenarios: list('scenarios').map((item) => {
-      const scenario = item as Record<string, unknown> & { id?: string; steps?: unknown };
+      const raw = item as Record<string, unknown> & { id?: string; steps?: unknown };
+      // A scenario named by its entry's short ref keeps the entry's stable id.
+      const scenario =
+        typeof raw.id === 'string' && refs.roots?.has(raw.id.trim())
+          ? { ...raw, id: refs.roots.get(raw.id.trim())! }
+          : raw;
       return {
         ...scenario,
         evidence: expand(scenario.evidence),
         services: Array.isArray(scenario.services) ? scenario.services.map(service) : [],
         steps: (Array.isArray(scenario.steps) ? scenario.steps : []).map(
-          ({ edge: id, ...value }: Record<string, unknown>, i: number) => {
+          ({ edge: id, next: target, ...value }: Record<string, unknown>, i: number) => {
             const edge = typeof id === 'string' ? refs.edges?.get(id) : undefined;
+            // The entry this step hands over to, in another service of the same review.
+            const next = typeof target === 'string' ? refs.roots?.get(target.trim()) : undefined;
             const evidence = expand(value.evidence);
             const text = typeof value.label === 'string' ? value.label.trim() : '';
             return {
               ...value,
               id: `${scenario.id}.${i + 1}`,
+              ...(next && { next }),
               from: edge?.repoId ?? service(value.from),
               to: edge?.repoId ?? service(value.to),
               ...(edge && {

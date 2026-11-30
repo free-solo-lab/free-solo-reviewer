@@ -1,7 +1,14 @@
 import { Icon, IconButton } from '../icons';
-import { useEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { Link, useLocation, useMatch } from 'react-router';
 import { useTheme } from '../theme';
+import { useSidebarCollapsed } from '../sidebar-collapsed';
 import { tabs, tabIcons } from '../workspace/tabs';
 import { useWorkspace } from '../workspace/state';
 import { cx } from '../ui/cx';
@@ -32,6 +39,17 @@ export function Sidebar() {
   const general = generalPage || settingsRoot;
   const settingsSection = statistics ? 'statistics' : general ? 'general' : 'analysis';
   const requestsPage = !!useMatch('/requests');
+  const [collapsed, setCollapsed] = useSidebarCollapsed();
+  const peek = usePeek(collapsed);
+  const toggle = (
+    <IconButton
+      icon={collapsed ? 'panelOpen' : 'panelClose'}
+      label={collapsed ? t('Expand the menu') : t('Collapse the menu to icons')}
+      className={styles.collapseButton}
+      aria-expanded={!collapsed}
+      onClick={() => setCollapsed((value) => !value)}
+    />
+  );
   const reviewRequests = useReviewRequests();
   // Only fresh requests are counted; stale ones stay folded on the page.
   const freshRequests = (reviewRequests.data ?? []).filter((request) => !isStaleRequest(request));
@@ -64,22 +82,35 @@ export function Sidebar() {
     0,
   );
   return (
-    <aside className={styles.sidebar}>
+    <aside
+      className={cx(
+        styles.sidebar,
+        collapsed && !peek.open && styles.collapsed,
+        collapsed && peek.open && styles.peek,
+      )}
+      {...peek.handlers}
+    >
       <div className={styles.brand}>
-        <div className={styles.brandMark}>
-          r<span>•</span>
-        </div>
-        review
+        {/* Collapsed, the toggle takes the logo's place, so nothing moves when the menu opens. */}
+        {collapsed ? (
+          toggle
+        ) : (
+          <div className={styles.brandMark}>
+            r<span>•</span>
+          </div>
+        )}
+        <span className={styles.brandName}>review</span>
         <span
           className={styles.alpha}
           title={t('Version {0}. Alpha: features and data may change.', APP_VERSION)}
         >
           alpha
         </span>
+        {!collapsed && toggle}
       </div>
       {settings ? (
         <>
-          <Link to={from} className={styles.sidebarRow}>
+          <Link to={from} className={styles.sidebarRow} title={t('Back to reviews')}>
             <Icon name="arrowLeft" />
             <span className={styles.sidebarRowLabel}>{t('Back to reviews')}</span>
           </Link>
@@ -111,9 +142,10 @@ export function Sidebar() {
           <button
             className={cx(styles.sidebarRow, styles.newSession)}
             onClick={() => setSetup(true)}
+            title={t('New review')}
           >
             <Icon name="plus" />
-            {t('New review')}
+            <span className={styles.sidebarRowLabel}>{t('New review')}</span>
           </button>
           {/* The sections belong to an open review; without one there is nothing to show. */}
           {/* Sections stay in place; ones with nothing to show in this review are disabled. */}
@@ -204,6 +236,42 @@ export function Sidebar() {
       </div>
     </aside>
   );
+}
+
+/** How long the pointer rests on the collapsed menu before it opens over the page. */
+const PEEK_DELAY = 180;
+/**
+ * The collapsed menu opens over the page, with its labels, while the pointer rests on it or
+ * the keyboard moves through it; the page keeps its place underneath.
+ */
+function usePeek(collapsed: boolean) {
+  const [open, setOpen] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    if (!collapsed) setOpen(false);
+    return () => clearTimeout(timer.current);
+  }, [collapsed]);
+  const show = (delay: number) => {
+    clearTimeout(timer.current);
+    if (collapsed) timer.current = setTimeout(() => setOpen(true), delay);
+  };
+  const hide = () => {
+    clearTimeout(timer.current);
+    setOpen(false);
+  };
+  return {
+    open,
+    handlers: {
+      onPointerEnter: (event: ReactPointerEvent) => {
+        if (event.pointerType === 'mouse') show(PEEK_DELAY);
+      },
+      onPointerLeave: hide,
+      onFocus: () => show(0),
+      onBlur: (event: ReactFocusEvent) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide();
+      },
+    },
+  };
 }
 
 function UserMenu({ login, codexConnected }: { login?: string | null; codexConnected: boolean }) {

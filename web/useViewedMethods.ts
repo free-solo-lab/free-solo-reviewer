@@ -123,11 +123,20 @@ export function useViewedMethodGroup(
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const setViewed = async (viewed: boolean) => {
+  const key = (item: { snapshot: Snapshot; evidence: Evidence }) =>
+    `${item.snapshot.id}:${item.evidence.path}:${item.evidence.side}:${item.evidence.startLine}`;
+  /** Marks every method of the group, or only the given ones, e.g. one scenario's. */
+  const setViewed = async (
+    viewed: boolean,
+    subset?: { snapshot: Snapshot; evidence: Evidence }[],
+  ) => {
     if (!sessionId) return;
     setSaving(true);
     setError('');
-    const changes = methods.filter((item) => item.view.viewed !== viewed);
+    const only = subset && new Set(subset.map(key));
+    const changes = methods.filter(
+      (item) => item.view.viewed !== viewed && (!only || only.has(key(item))),
+    );
     const results = await Promise.allSettled(
       changes.map(async ({ snapshot, evidence, file, view }) => {
         const updated = await saveMark(
@@ -146,7 +155,14 @@ export function useViewedMethodGroup(
       setError(t('Could not save the method mark.'));
     setSaving(false);
   };
+  /** How many of the given methods carry a mark and how many of them are viewed. */
+  const progress = (subset: { snapshot: Snapshot; evidence: Evidence }[]) => {
+    const keys = new Set(subset.map(key));
+    const own = methods.filter((item) => keys.has(key(item)));
+    return { total: own.length, viewed: own.filter((item) => item.view.viewed).length };
+  };
   return {
+    progress,
     total: methods.length,
     viewed: methods.filter((item) => item.view.viewed).length,
     loading: queries.some((query) => query.isPending),

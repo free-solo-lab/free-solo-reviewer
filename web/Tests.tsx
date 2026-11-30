@@ -21,6 +21,8 @@ const roles = {
   expected: t('Expected'),
   fixture: t('Fixture'),
 };
+import { participantLines } from './sequence-text';
+
 const split = (text: string, length: number) =>
   text.match(new RegExp(`.{1,${length}}`, 'g'))?.slice(0, 2) ?? [text];
 
@@ -34,9 +36,21 @@ function TestSequence({
   onSource: (ref: Evidence) => void;
 }) {
   const participants = [...new Set(test.steps.flatMap((step) => [step.from, step.to]))];
-  const x = (name: string) => 130 + participants.indexOf(name) * 230;
-  const width = Math.max(760, participants.length * 230 + 100),
-    height = 135 + test.steps.length * 125;
+  const x = (name: string) => 100 + participants.indexOf(name) * 180;
+  // Each step takes the room its text needs: its label above the arrow, kind and data below.
+  const captions = test.steps.map((step, index) => split(`${index + 1}. ${step.label}`, 48));
+  const selfOffset = (index: number) => (test.steps[index].from === test.steps[index].to ? 22 : 0);
+  const above = (index: number) => 21 + (captions[index].length - 1) * 14;
+  const below = (index: number) => selfOffset(index) + (test.steps[index].data.length ? 35 : 20);
+  const rows: number[] = [];
+  let cursor = 66;
+  test.steps.forEach((_step, index) => {
+    cursor += 14 + above(index);
+    rows.push(cursor);
+    cursor += below(index);
+  });
+  const width = Math.max(600, participants.length * 180 + 60),
+    height = cursor + 24;
   const headers = participants.map((name) => {
     const className = name.trim().split('.').at(-1);
     const refs = [
@@ -76,9 +90,14 @@ function TestSequence({
         }
       >
         <title>{source ? t('{0} · open the whole class code', name) : name}</title>
-        <rect x={x(name) - 96} y={16} width={192} height={48} rx={7} className="test-participant" />
-        <text x={x(name)} y={38} textAnchor="middle" className="test-participant-name">
-          {split(name, 27).map((line, index) => (
+        <rect x={x(name) - 75} y={16} width={150} height={36} rx={7} className="test-participant" />
+        <text
+          x={x(name)}
+          y={38 - (participantLines(name).length - 1) * 7}
+          textAnchor="middle"
+          className="test-participant-name"
+        >
+          {participantLines(name).map((line, index) => (
             <tspan key={index} x={x(name)} dy={index ? 14 : 0}>
               {line}
             </tspan>
@@ -92,7 +111,7 @@ function TestSequence({
       <SequenceCanvas
         width={width}
         height={height}
-        headerHeight={78}
+        headerHeight={66}
         header={headers}
         topInset={16}
       >
@@ -124,13 +143,13 @@ function TestSequence({
               key={name}
               x1={x(name)}
               x2={x(name)}
-              y1={64}
+              y1={52}
               y2={height - 15}
               className="test-lifeline"
             />
           ))}
           {test.steps.map((step, index) => {
-            const y = 135 + index * 125,
+            const y = rows[index],
               from = x(step.from),
               to = x(step.to),
               self = from === to,
@@ -156,13 +175,18 @@ function TestSequence({
               >
                 <rect
                   x={Math.min(from, to) - 12}
-                  y={y - 40}
+                  y={y - above(index)}
                   width={self ? 205 : Math.abs(to - from) + 24}
-                  height={112}
+                  height={above(index) + below(index)}
                   fill="transparent"
                 />
-                <text x={center} y={y - 24} textAnchor="middle" className="test-step-label">
-                  {split(`${index + 1}. ${step.label}`, 48).map((line, i) => (
+                <text
+                  x={center}
+                  y={y - 10 - (captions[index].length - 1) * 14}
+                  textAnchor="middle"
+                  className="test-step-label"
+                >
+                  {captions[index].map((line, i) => (
                     <tspan key={i} x={center} dy={i ? 14 : 0}>
                       {line}
                     </tspan>
@@ -174,7 +198,7 @@ function TestSequence({
                 />
                 <text
                   x={center}
-                  y={y + (self ? 44 : 24)}
+                  y={y + selfOffset(index) + 16}
                   textAnchor="middle"
                   className="test-step-kind"
                 >
@@ -186,7 +210,7 @@ function TestSequence({
                 {!!step.data.length && (
                   <text
                     x={center}
-                    y={y + (self ? 61 : 43)}
+                    y={y + selfOffset(index) + 31}
                     textAnchor="middle"
                     className="test-step-model"
                   >

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  contextFolds,
   expandFold,
   foldActions,
   hiddenRange,
@@ -49,5 +50,56 @@ describe('folding unchanged code like GitHub', () => {
     expect(foldActions(middle, rows.length, reveal)).toEqual(['all']);
     expect(hiddenRange(middle, expandFold(middle, reveal, 'all'))).toBeNull();
     expect(foldActions(middle, rows.length, expandFold(middle, reveal, 'all'))).toEqual([]);
+  });
+});
+
+describe('context around changes', () => {
+  // Rows 0..9 are imports; a changed method `pay` spans rows 20..59, an unchanged `list` 70..99.
+  const rows = file(100, [5, 40]).map((row, i) => ({
+    ...row,
+    method: i >= 20 && i <= 59 ? 'pay' : i >= 70 ? 'list' : undefined,
+  }));
+  it('keeps the whole changed method, and a few lines around changes outside methods', () => {
+    expect(contextFolds(rows, 'method')).toEqual([
+      { start: 9, end: 19 },
+      { start: 60, end: 99 },
+    ]);
+  });
+  it('keeps three lines in the lines mode and folds nothing for the whole file', () => {
+    expect(contextFolds(rows, 'lines')).toEqual(sourceFolds(rows));
+    expect(contextFolds(rows, 'file')).toEqual([]);
+  });
+  it('still keeps pinned rows visible', () => {
+    expect(contextFolds(rows, 'method', (i) => i === 80)).toEqual([
+      { start: 9, end: 19 },
+      { start: 60, end: 79 },
+      { start: 81, end: 99 },
+    ]);
+  });
+});
+
+describe('folds around kept rows', () => {
+  it('folds long runs outside the kept rows and leaves short gaps open', async () => {
+    const { outsideFolds } = await import('../shared/source-folds');
+    const kept = [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ];
+    expect(outsideFolds(kept)).toEqual([
+      { start: 0, end: 3 },
+      { start: 9, end: 13 },
+    ]);
   });
 });

@@ -82,3 +82,42 @@ export function expandFold(
     ? { ...reveal, top: Math.min(size, reveal.top + FOLD_STEP) }
     : { ...reveal, bottom: Math.min(size, reveal.bottom + FOLD_STEP) };
 }
+
+/**
+ * How much unchanged code stays around a change: the whole changed method, a few lines as in
+ * GitHub, or the whole file.
+ */
+export type CodeContext = 'method' | 'lines' | 'file';
+export const CODE_CONTEXTS: readonly CodeContext[] = ['method', 'lines', 'file'];
+
+/**
+ * Folds for the chosen context. With `method`, every line of a method that has a change stays
+ * visible; changes outside methods (imports, fields) keep the usual few lines around them.
+ */
+export function contextFolds(
+  rows: (FoldRow & { method?: string })[],
+  context: CodeContext,
+  pinned: (index: number) => boolean = () => false,
+): SourceFold[] {
+  if (context === 'file') return [];
+  if (context === 'lines') return sourceFolds(rows, pinned);
+  const changed = new Set(
+    rows.flatMap((row) => (row.method && row.kind !== 'context' ? [row.method] : [])),
+  );
+  return sourceFolds(rows, (i) => pinned(i) || (!!rows[i].method && changed.has(rows[i].method!)));
+}
+
+/**
+ * Folds of everything outside the given rows, e.g. the code between a scenario's methods; a
+ * short gap stays open, as in sourceFolds.
+ */
+export function outsideFolds(kept: boolean[]): SourceFold[] {
+  const folds: SourceFold[] = [];
+  for (let i = 0; i < kept.length; i++) {
+    if (kept[i]) continue;
+    const start = i;
+    while (i + 1 < kept.length && !kept[i + 1]) i++;
+    if (i - start + 1 >= FOLD_MIN) folds.push({ start, end: i });
+  }
+  return folds;
+}

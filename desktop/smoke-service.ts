@@ -36,7 +36,11 @@ try {
     (await readdir(join(dependencies, 'tree-sitter-wasms/out')))
       .filter((name) => name.endsWith('.wasm'))
       .sort(),
-    ['tree-sitter-java.wasm', 'tree-sitter-kotlin.wasm'],
+    ['tree-sitter-java.wasm'],
+  );
+  assert.deepEqual(
+    (await readdir(join(dependencies, '@tree-sitter-grammars/tree-sitter-kotlin'))).sort(),
+    ['LICENSE', 'package.json', 'tree-sitter-kotlin.wasm'],
   );
   const socket = createServer();
   await new Promise<void>((resolve) => socket.listen(0, '127.0.0.1', resolve));

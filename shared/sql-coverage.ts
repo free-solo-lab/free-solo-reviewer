@@ -23,24 +23,29 @@ export function queryMatchesMethod(item: DatabaseOperation, method: IndexedMetho
   );
 }
 
+/** A production method that runs a query: jOOQ, JDBC, JPA, or a query annotation. */
+export function isQueryMethod(method: IndexedMethod): boolean {
+  return (
+    !isTestPath(method.evidence.path) &&
+    (!!method.callSites?.some(databaseCall) ||
+      method.calls.some((call) =>
+        /\b(?:jdbcTemplate|namedParameterJdbcTemplate|jdbc|entityManager)\.(?:query\w*|update|batchUpdate|execute|createNativeQuery|createQuery)\b/.test(
+          call,
+        ),
+      ) ||
+      method.annotations.some((annotation) =>
+        /@(?:[\w.]+\.)?(?:Query|Select|Insert|Update|Delete|Modifying)\b/.test(annotation),
+      ))
+  );
+}
+
 /** Only indexed production database calls; helpers and test cleanup are not queries. */
 export function sqlMethods(snapshots: Snapshot[], indexes: SourceIndex[]): IndexedMethod[] {
   return affectedProductionMethods(snapshots, indexes).filter((method) => {
     const ref = method.evidence;
     const snapshot = snapshots.find((s) => s.repoId === ref.repoId);
     return (
-      snapshot &&
-      !isTestPath(ref.path) &&
-      (ref.side === 'head' || !onHead(snapshot, ref.path)) &&
-      (!!method.callSites?.some(databaseCall) ||
-        method.calls.some((call) =>
-          /\b(?:jdbcTemplate|namedParameterJdbcTemplate|jdbc|entityManager)\.(?:query\w*|update|batchUpdate|execute|createNativeQuery|createQuery)\b/.test(
-            call,
-          ),
-        ) ||
-        method.annotations.some((annotation) =>
-          /@(?:[\w.]+\.)?(?:Query|Select|Insert|Update|Delete|Modifying)\b/.test(annotation),
-        ))
+      snapshot && (ref.side === 'head' || !onHead(snapshot, ref.path)) && isQueryMethod(method)
     );
   });
 }

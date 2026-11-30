@@ -3,11 +3,10 @@ import type { AnalysisResult, Scenario } from '../../shared/model';
 import { withDatabaseInteractions } from '../../shared/sequence';
 import { sequenceView } from '../../shared/sequence-view';
 import { transactionRegions } from '../../shared/transactions';
-import { ScenarioDescription } from '../ScenarioDescription';
 import { Sequence } from '../components';
-import { Badge } from '../workspace/Badge';
 import { useWorkspace } from '../workspace/state';
 import styles from './ScenarioDiagram.module.css';
+import { PageActions } from '../layout/PageActions';
 import { t } from '../../shared/i18n';
 
 /** Whether the diagram would show at least one interaction, not just empty lanes. */
@@ -91,14 +90,8 @@ export function ScenarioDiagram({
   if (!session || !scenario) return null;
   return (
     <section className={styles.sequenceWorkspace} aria-label={t('Interaction diagram')}>
-      <header className={styles.sequenceWorkspaceToolbar}>
-        <div className={styles.sequenceWorkspaceTitle}>
-          <h2 title={scenario.title}>{scenario.title}</h2>
-          <Badge value={scenario.confidence} />
-          {!reviewVersion && scenarioMenuUpdates.has(selectedScenario!.id) && (
-            <span className={styles.scenarioChangeBadge}>{t('Changes since the last review')}</span>
-          )}
-        </div>
+      {/* The scenario's title is its open card in the menu; the controls sit in the top bar. */}
+      <PageActions>
         {diagram && diagram.owners.some((id) => (diagram.internalCount.get(id) ?? 0) > 0) && (
           <div className={styles.sequenceControls} aria-label={t('Service detail')}>
             <button
@@ -126,7 +119,7 @@ export function ScenarioDiagram({
           </div>
         )}
         {views}
-      </header>
+      </PageActions>
       {reviewVersion && scenarioMenuUpdates.has(selectedScenario!.id) && (
         <div className="scenario-revision-note">
           {t('This scenario has changes since the last review.')}{' '}
@@ -137,15 +130,6 @@ export function ScenarioDiagram({
       )}
       <Sequence
         key={scenario.id}
-        description={
-          <details className={styles.scenarioDescription} key={`${session.id}:${scenario.id}`}>
-            <summary>{t('Scenario description')}</summary>
-            <ScenarioDescription
-              summary={scenario.summary}
-              change={reviewVersion ? undefined : scenarioUpdates.get(selectedScenario!.id)}
-            />
-          </details>
-        }
         scenario={scenario}
         revisionChange={reviewVersion ? undefined : scenarioUpdates.get(selectedScenario!.id)}
         revisionFiles={sessionData?.update?.changes}

@@ -10,7 +10,7 @@ The secondary menu switches between the overall **What changes** page and indivi
 
 ## Sequence diagrams
 
-Scenarios are listed in the secondary menu with search and a service filter. The diagram fills the rest of the window and scrolls inside itself. **Internal calls** in the diagram toolbar collapses or expands the internal calls of all services; choosing a scenario starts at the top of its diagram.
+Scenarios are listed in the secondary menu with search and a service filter. Scenarios of different services that hand over to each other are shown as one end-to-end scenario: an event whose message type another service's entry method receives, or a call that lands on another service's entry method. Its description, code and diagram follow the whole chain, and the hand-over appears as a step marked as an assumption. The **Code and review** file menu can list files by scenario, in the order the chain reaches them, or by service. The diagram fills the rest of the window and scrolls inside itself. **Internal calls** in the diagram toolbar collapses or expands the internal calls of all services; choosing a scenario starts at the top of its diagram.
 
 Participant names stay pinned while scrolling vertically, so services and their nested classes remain visible; horizontal scrolling moves the headers and lifelines together. The same applies to test diagrams. Clicking a class card opens the whole file in **Code and review**; service cards change the level of detail.
 

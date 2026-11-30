@@ -103,6 +103,30 @@ describe('GitHub inline discussion threads', () => {
     expect(html).toContain('Обсуждение GitHub');
   });
 
+  it('recognises a comment on several lines that GitHub keeps on its first line, under the selection', () => {
+    const draft = {
+      submission: { id: 42 },
+      comments: [
+        {
+          id: 'local',
+          body: 'Why?',
+          selected: true,
+          evidence: { ...origin, startLine: 10, endLine: 18 },
+        },
+      ],
+    } as ReviewDraft;
+    // The view of the reviewed version: the thread sits on its original line 10.
+    const [thread] = sourceDiscussions(
+      [{ ...root, originalCommitId: 'new' }],
+      snap,
+      origin,
+      false,
+      [draft],
+    );
+    expect(thread.localCommentId).toBe('local');
+    expect(thread.evidence).toMatchObject({ startLine: 10, endLine: 18 });
+  });
+
   it('places replies under the original question, maps historical lines and avoids repo collisions', () => {
     const draft = {
       submission: { id: 42 },

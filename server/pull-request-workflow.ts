@@ -18,6 +18,39 @@ import {
 import { GitHubApiError, type GitHubGateway } from './github.js';
 import { Store } from './store.js';
 import { snapshotDiff } from './snapshot-diff.js';
+import { pullRequestDescription } from '../shared/review-description.js';
+
+/**
+ * The branch a new pull request goes out on: the local branch's own name, or that name with a
+ * number when GitHub already has such a branch, since publishing never overwrites one.
+ */
+export async function freeBranch(
+  path: string,
+  local: string | undefined,
+  base: string,
+  id: string,
+): Promise<string> {
+  const name = (local ?? '').replace(/[^\w./-]/g, '-').replace(/^[-/.]+|[-/.]+$/g, '');
+  if (!name || name === base || name === 'HEAD') return `changes-${id.slice(0, 8)}`;
+  // Offline, the name is tried as is; a taken one makes the push fail, not overwrite.
+  const taken = new Set(
+    (await git(path, ['ls-remote', '--heads', 'origin']).catch(() => ''))
+      .split('\n')
+      .map((line) => line.split('\trefs/heads/')[1])
+      .filter((ref): ref is string => !!ref),
+  );
+  for (let n = 1; n < 100; n++) {
+    const candidate = n === 1 ? name : `${name}-${n}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${name}-${id.slice(0, 8)}`;
+}
+
+/** Only what was done goes out; review notes and the fix log stay in the app. */
+const prDescriptionOf = (session: {
+  title: string;
+  run?: { result: { summary: string } } | null;
+}) => pullRequestDescription(session.run?.result.summary ?? '') || session.title;
 
 /** Publication uses a separate branch/index: unrelated working and staged files stay local. */
 export class PullRequestWorkflow {
@@ -40,6 +73,36 @@ export class PullRequestWorkflow {
     const existing = this.store
       .pullRequestPreviews(sessionId)
       .find((p) => p.repoId === repoId && p.snapshotId === snapshot.id && p.state !== 'complete');
+    // A prepared preview takes the review's current title and description: edits in the dialog
+    // are kept only once publishing starts, and a sent one stays exactly as it was sent.
+    if (existing?.state === 'prepared') {
+      existing.title = session.title;
+      existing.body = prDescriptionOf(session);
+      existing.account = repo.githubUser ?? this.store.githubUser() ?? undefined;
+      // Earlier versions named the branch reviewer/<branch>-<id>; nothing was pushed yet.
+      if (!existing.existingPr && existing.branch.startsWith('reviewer/'))
+        existing.branch = await freeBranch(
+          repo.path,
+          snapshot.local?.branchName,
+          existing.base,
+          existing.id,
+        );
+      this.store.savePullRequestPreview(existing);
+    }
+    if (
+      existing?.state === 'pushed' &&
+      !existing.existingPr &&
+      existing.branch.startsWith('reviewer/')
+    )
+      return {
+        ...existing,
+        suggestedBranch: await freeBranch(
+          repo.path,
+          snapshot.local?.branchName,
+          existing.base,
+          existing.id,
+        ),
+      };
     if (existing) return existing;
     const initial =
       ensureReviewWorkflow(session).initial.snapshots.find((s) => s.repoId === repoId) ?? snapshot;
@@ -76,14 +139,7 @@ export class PullRequestWorkflow {
         409,
       );
     const id = randomUUID();
-    const fixed =
-      this.store
-        .fixChat(sessionId)
-        ?.completedSteps?.filter((s) => s.repoId === repoId && !s.skipped) ?? [];
-    const body = [
-      session.run?.result.summary ?? session.title,
-      ...(fixed.length ? [t('Completed fixes'), ...fixed.map((s) => `- ${s.body}`)] : []),
-    ].join('\n\n');
+    const body = prDescriptionOf(session);
     const preview: PullRequestPreview = {
       id,
       existingPr: snapshot.pr?.number,
@@ -92,10 +148,12 @@ export class PullRequestWorkflow {
       snapshotId: snapshot.id,
       branch:
         snapshot.pr?.headRefName ??
-        `reviewer/${(snapshot.local?.branchName ?? 'changes').replace(/[^\w/-]/g, '-')}-${id.slice(0, 8)}`,
+        (await freeBranch(repo.path, snapshot.local?.branchName, base, id)),
       base,
       title: session.title,
       body,
+      // Who would open it now: the repository's account, else the one chosen in the app.
+      account: repo.githubUser ?? this.store.githubUser() ?? undefined,
       files: files.flatMap((f) =>
         f.oldPath && f.oldPath !== f.path ? [f.oldPath, f.path] : [f.path],
       ),
@@ -106,7 +164,14 @@ export class PullRequestWorkflow {
     this.store.savePullRequestPreview(preview);
     return preview;
   }
-  async create(sessionId: string, id: string, title: string, body: string) {
+  async create(
+    sessionId: string,
+    id: string,
+    title: string,
+    body: string,
+    account?: string,
+    branch?: string,
+  ) {
     const preview = this.store.pullRequestPreview(id);
     if (!preview || preview.sessionId !== sessionId)
       throw new AppError(t('The PR preview is unavailable.'), 404);
@@ -114,6 +179,30 @@ export class PullRequestWorkflow {
     if (!this.github.createPullRequest || !this.github.findPullRequest)
       throw new AppError(t('PR publication is unavailable.'), 501);
     if (preview.state === 'complete') return { session, preview };
+    // Until GitHub has the pull request, it may go out on another branch; a branch an earlier
+    // attempt pushed stays on GitHub, and the commit is pushed again under the new name.
+    if (
+      branch &&
+      branch !== preview.branch &&
+      !preview.existingPr &&
+      (preview.state === 'prepared' || preview.state === 'pushed')
+    ) {
+      if (branch === preview.base)
+        throw new AppError(t('Choose a branch other than the base branch.'), 422);
+      await git(repo.path, ['check-ref-format', `refs/heads/${branch}`]).catch(() => {
+        throw new AppError(t('This is not a valid branch name.'), 422);
+      });
+      preview.branch = branch;
+      if (preview.state === 'pushed') preview.state = 'committed';
+      this.store.savePullRequestPreview(preview);
+    }
+    // A branch already pushed has no pull request yet: its text and author can still change.
+    if (preview.state === 'pushed' || preview.state === 'committed') {
+      preview.title = title;
+      preview.body = body;
+      preview.account = account;
+      this.store.savePullRequestPreview(preview);
+    }
     if (preview.state === 'prepared') {
       if (
         snapshot.id !== preview.snapshotId ||
@@ -125,6 +214,7 @@ export class PullRequestWorkflow {
         );
       preview.title = title;
       preview.body = body;
+      preview.account = account;
       this.store.savePullRequestPreview(preview);
       const temp = await mkdtemp(join(tmpdir(), 'reviewer-publish-'));
       const env = { ...process.env, GIT_INDEX_FILE: join(temp, 'index') };
@@ -190,12 +280,16 @@ export class PullRequestWorkflow {
       preview.state = 'uncertain';
       this.store.savePullRequestPreview(preview);
       try {
-        pr = await this.github.createPullRequest(repo.slug, {
-          head: preview.branch,
-          base: preview.base,
-          title: preview.title,
-          body: preview.body + '\n\n' + marker,
-        });
+        pr = await this.github.createPullRequest(
+          repo.slug,
+          {
+            head: preview.branch,
+            base: preview.base,
+            title: preview.title,
+            body: preview.body + '\n\n' + marker,
+          },
+          preview.account,
+        );
       } catch (error) {
         if (
           error instanceof GitHubApiError &&

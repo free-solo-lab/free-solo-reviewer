@@ -11,8 +11,9 @@
 }
 .heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   position: sticky;
   top: 0;
   z-index: 3;
@@ -21,17 +22,42 @@
   background: #fbfbfb;
   border-bottom: 1px solid var(--border);
 }
+.spacer {
+  flex: 1;
+}
+.toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+}
+.toggle:disabled {
+  visibility: hidden;
+}
+.toggle:not(:disabled):hover {
+  background: var(--hover);
+}
 .heading > span {
   color: var(--muted);
   font-size: 11px;
 }
 .heading h3 {
-  min-width: 0;
+  /* On a narrow page the counters move to a second line before the name gets too short. */
+  min-width: min(16ch, 60%);
   margin: 0;
   font:
     600 13px 'IBM Plex Mono',
     monospace;
-  overflow-wrap: anywhere;
+  /* A narrow page cuts the class name instead of breaking it letter by letter. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .source :global(.source-code) > :global(.source-method-toolbar):first-child {
   border-top: 0;
@@ -58,19 +84,4 @@
   padding: 20px;
   color: var(--muted);
   font-size: 13px;
-}
-.viewedAll {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 6px 16px;
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
-}
-.viewedAll [role='alert'] {
-  color: #9b7754;
-}
-.viewedCount {
-  color: var(--muted);
 }

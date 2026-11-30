@@ -83,11 +83,7 @@ export function useSourceViewer({
   const [definitionPicker, setDefinitionPicker] = useState<MethodLink | null>(null);
   const previousCodeTab = useRef(tab);
   useEffect(() => {
-    if (
-      (previousCodeTab.current === 'review' || previousCodeTab.current === 'contracts') &&
-      previousCodeTab.current !== tab
-    )
-      setSource(null);
+    if (previousCodeTab.current === 'review' && previousCodeTab.current !== tab) setSource(null);
     previousCodeTab.current = tab;
   }, [tab]);
   const sourceViewport = useRef<HTMLDivElement | null>(null);

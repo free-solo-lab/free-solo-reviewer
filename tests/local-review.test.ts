@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git } from '../server/process';
@@ -650,13 +650,16 @@ describe('review before creating a PR', () => {
     expect(calls).toHaveLength(3);
     const draft = store.draft(session.id, updated.snapshots[0].id)!;
     expect(draft.comments.find((comment) => comment.id === 'a')?.body).toBe('Верни 20');
+    // A folder named in a task may be read, never changed, and stays allowed for the repository.
+    const sample = await realpath(await mkdtemp(join(tmpdir(), 'reviewer-sample-')));
+    cleanup.push(() => rm(sample, { recursive: true, force: true }));
     store.saveDraft({
       ...draft,
       comments: [
         ...draft.comments,
         {
           id: 'new-task',
-          body: 'Новое исправление',
+          body: `Новое исправление, образец в ${sample}`,
           forCodex: true,
           selected: false,
           evidence: null,
@@ -667,6 +670,10 @@ describe('review before creating a PR', () => {
     await vi.waitFor(() => expect(store.fixChat(session.id)?.state).toBe('complete'));
     expect(calls).toHaveLength(4);
     expect(calls[3].prompt).toContain('Новое исправление');
+    expect(calls[3].prompt).toContain(
+      `The user also lets you read, but never change, these folders for reference: ${sample}.`,
+    );
+    expect(store.repository(repo.id)?.readFolders).toEqual([sample]);
     expect(calls[3].prompt).not.toContain('Верни 20');
     expect(store.fixChat(session.id)?.completedSteps).toHaveLength(4);
   });

@@ -355,6 +355,13 @@ describe('jobs, persistence and local API', () => {
     });
     expect(created.statusCode).toBe(200);
     const session = created.json<ReviewSession>();
+    expect(session.title).toBe('Checkout');
+    // Without a title the review is named after its PR, also for a PR typed in by number.
+    const untitled = await inject('POST', '/api/sessions', {
+      title: '  ',
+      repositories: [{ repoId: f.repo.id, prNumber: 12 }],
+    });
+    expect(untitled.json<ReviewSession>().title).toBe('Оплата при создании заказа');
     expect((await inject('POST', `/api/sessions/${session.id}/analyze`, {})).statusCode).toBe(200);
     await waitFor(() => store.session(session.id)?.run?.state !== 'running');
     expect(store.session(session.id)?.run?.state).toBe('complete');

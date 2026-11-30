@@ -245,3 +245,59 @@
 .stepHistory .stepMark {
   color: var(--green);
 }
+/* Folders Codex may read besides the working folder, under the repository choice. */
+.fixChatFolders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 0 16px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.fixChatContext {
+  border-bottom: 0;
+}
+.folderChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+}
+.folderChip code {
+  font-size: 11px;
+}
+.folderChip button {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  line-height: 1;
+}
+.fixChatFolders form {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 260px;
+}
+.fixChatFolders input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11.5px;
+}
+.fixChatFolders form button[type='submit'] {
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+.folderError {
+  flex-basis: 100%;
+  margin: 0;
+  color: #b3261e;
+}

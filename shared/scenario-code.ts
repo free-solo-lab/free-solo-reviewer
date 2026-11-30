@@ -1,5 +1,15 @@
-import type { Evidence, IndexedMethod, ReviewTest, Scenario, Snapshot, SourceIndex } from './model';
-import { directlyChanged } from './analysis-scope';
+import type {
+  ChangedFile,
+  Contract,
+  Evidence,
+  IndexedMethod,
+  ReviewTest,
+  Scenario,
+  Snapshot,
+  SourceIndex,
+} from './model';
+import type { ContractOperation } from './contract-operations';
+import { directlyChanged, testPath } from './analysis-scope';
 import { sequenceMethod } from './sequence-method';
 import type { SourceDiffRow } from './source-diff';
 import { methodDefinitions } from './code-navigation';
@@ -9,6 +19,7 @@ export interface ScenarioCodeEntry {
   label: string;
   evidence: Evidence;
   ranges: Evidence[];
+  strictRanges?: boolean;
 }
 const sameFile = (a: Evidence, b: Evidence) =>
   a.repoId === b.repoId && a.path === b.path && a.side === b.side;
@@ -143,8 +154,16 @@ export function testCodeEntries(test: ReviewTest, indexes: SourceIndex[]): Scena
 }
 
 /** Preserve full-file line numbers and opposite-side deletions inside the selected method. */
-export function scopedSourceRows(rows: SourceDiffRow[], ranges?: Evidence[]) {
+export function scopedSourceRows(rows: SourceDiffRow[], ranges?: Evidence[], strict = false) {
   if (!ranges) return rows;
+  if (strict)
+    return rows.filter((row) => {
+      const evidence =
+        row.historical && row.kind === 'deletion'
+          ? { ...row.evidence, side: 'base' as const }
+          : row.evidence;
+      return ranges.some((range) => inside(evidence, range));
+    });
   const native = rows.find((item) => item.native)?.evidence;
   let anchor = rows.filter((row) => row.native).at(-1)?.evidence.startLine ?? 1;
   return rows
@@ -167,4 +186,94 @@ export function scopedSourceRows(rows: SourceDiffRow[], ranges?: Evidence[]) {
       );
     })
     .map(({ row }) => row);
+}
+
+/** Lines shown around each changed line of a file that has no methods. */
+const FILE_CONTEXT = 3;
+/** A changed document or configuration file, with the same diff context in every code view. */
+export function changedFileCodeEntry(repoId: string, file: ChangedFile): ScenarioCodeEntry {
+  const around = (side: Evidence['side'], path: string, lines: number[]) =>
+    lines.map((line): Evidence => ({
+      repoId,
+      side,
+      path,
+      startLine: Math.max(1, line - FILE_CONTEXT),
+      endLine: line + FILE_CONTEXT,
+    }));
+  const removed = file.status[0]?.toUpperCase() === 'D';
+  const path = removed ? (file.oldPath ?? file.path) : file.path;
+  const evidence: Evidence = {
+    repoId,
+    side: removed ? 'base' : 'head',
+    path,
+    startLine: 1,
+    endLine: 1,
+  };
+  return {
+    id: JSON.stringify(evidence),
+    label: path.split('/').pop()!,
+    evidence,
+    ranges: [
+      ...around('head', file.path, removed ? [] : file.addedLines),
+      ...around('base', file.oldPath ?? file.path, file.removedLines),
+    ],
+  };
+}
+
+/** The selected operation's declaration and schema fragments in this contract file. */
+export function contractCodeEntry(
+  contract: Contract,
+  file: ChangedFile | undefined,
+  operation?: ContractOperation,
+): ScenarioCodeEntry | undefined {
+  const ranges = (['after', 'before'] as const).flatMap((version): Evidence[] =>
+    (operation?.ranges[version][contract.path] ?? []).map((range) => ({
+      ...range,
+      repoId: contract.repoId,
+      side: version === 'after' ? 'head' : 'base',
+      path: version === 'before' ? (file?.oldPath ?? contract.path) : contract.path,
+    })),
+  );
+  if (operation && ranges.length)
+    return {
+      id: `${contract.id}:${operation.key}`,
+      label: contract.path.split('/').at(-1) ?? contract.path,
+      evidence: { ...ranges[0], endLine: ranges[0].startLine },
+      ranges,
+      strictRanges: true,
+    };
+  if (file) return changedFileCodeEntry(contract.repoId, file);
+  const evidence = contract.evidence[0];
+  if (evidence) return { id: contract.id, label: contract.title, evidence, ranges: [] };
+}
+
+/**
+ * The code of every change of the review: each changed production method once, in file order,
+ * and the changed lines of files without methods (migrations, configuration) with a little
+ * context; the rest of a file stays folded. Tests stay on their own page.
+ */
+export function changeCodeEntries(
+  snapshots: Snapshot[],
+  indexes: SourceIndex[],
+): ScenarioCodeEntry[] {
+  const methods = indexes
+    .flatMap((index) => index.methods)
+    .filter((method) => !testPath(method.evidence.path) && directlyChanged(method, snapshots))
+    .sort(
+      (a, b) =>
+        a.evidence.path.localeCompare(b.evidence.path) ||
+        a.evidence.startLine - b.evidence.startLine,
+    );
+  const code = scenarioCodeEntries(
+    { steps: [], evidence: methods.map((method) => method.evidence) } as unknown as Scenario,
+    snapshots,
+    indexes,
+  );
+  const files = snapshots.flatMap((snapshot) =>
+    snapshot.files
+      .filter((file) => !testPath(file.path) && !/\.(java|kt)$/.test(file.path))
+      .map((file) => changedFileCodeEntry(snapshot.repoId, file))
+      .filter((entry) => entry.ranges.length > 0),
+  );
+  return [...code, ...files].sort((a, b) => a.evidence.path.localeCompare(b.evidence.path));
 }

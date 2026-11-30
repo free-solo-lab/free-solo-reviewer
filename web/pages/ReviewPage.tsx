@@ -3,6 +3,8 @@ import { SourcePanel } from '../workspace/SourcePanel';
 import { useWorkspace } from '../workspace/state';
 import styles from './ReviewPage.module.css';
 import { t } from '../../shared/i18n';
+import { linkScenarios } from '../../shared/scenario-flows';
+import { useMemo } from 'react';
 
 export function ReviewPage() {
   const {
@@ -20,7 +22,15 @@ export function ReviewPage() {
     sourceComparisonId,
     rangeComparison,
     sourceKeyboard,
+    result,
   } = useWorkspace();
+  const scenarios = useMemo(
+    () =>
+      result && session
+        ? linkScenarios(result.scenarios, result.indexes, session.snapshots).scenarios
+        : [],
+    [result?.scenarios, result?.indexes, session?.snapshots],
+  );
   if (!session) return null;
   return (
     <>
@@ -28,6 +38,7 @@ export function ReviewPage() {
         key={session.snapshots.map((snapshot) => snapshot.id).join(',')}
         snapshots={session.snapshots}
         snapshot={currentSnapshot}
+        scenarios={scenarios}
         selectedPath={selectedPath}
         revisionChanges={postReviewChanges}
         // The changes since the review are known for the latest one; an older review keeps the PR view.

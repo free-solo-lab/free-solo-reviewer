@@ -309,7 +309,7 @@ describe('class lifelines and service collapsing', () => {
       const view = sequenceView(scenario(), [index], collapsed);
       const layout = sequenceParticipantLayout(view.participants);
       for (const p of view.participants) {
-        expect(layout.positions.get(p.id)?.y).toBe(p.kind === 'class' ? 94 : 12);
+        expect(layout.positions.get(p.id)?.y).toBe(p.kind === 'class' ? 62 : 12);
       }
       const root = layout.positions.get('orders')!;
       const children = view.participants.filter((p) => p.owner === 'orders' && p.kind === 'class');

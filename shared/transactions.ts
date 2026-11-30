@@ -300,20 +300,32 @@ export function transactionRegions(
   return regions.sort((a, b) => a.start - b.start || b.end - a.end || a.id.localeCompare(b.id));
 }
 
+/** Height of a transaction frame's label, stacked above the step that opens the frame. */
+const FRAME_LABEL = 28;
+/** Room a frame keeps below its last step, per frame closing there. */
+const FRAME_CLOSE = 20;
+const STEP_GAP = 14;
 export function sequenceLayout(
   scenario: Scenario,
   regions: TransactionRegion[],
-  startY = 126,
-  /** Extra room after a step, e.g. for several answers returning there. */
-  gaps: number[] = [],
+  /** Top of the first step's content. */
+  startY = 84,
+  /** Room each step needs above its arrow (its label) and below it (description, answers). */
+  space: { above: (index: number) => number; below: (index: number) => number } = {
+    above: () => 42,
+    below: () => 56,
+  },
 ) {
   const rows: number[] = [];
   let cursor = startY;
   scenario.steps.forEach((_step, index) => {
-    cursor += regions.filter((r) => r.start === index).length * 32;
+    cursor += regions.filter((r) => r.start === index).length * FRAME_LABEL;
+    cursor += space.above(index);
     rows.push(cursor);
-    cursor += 112 + (gaps[index] ?? 0);
-    cursor += regions.filter((r) => r.end === index).length * 24;
+    cursor += space.below(index);
+    const closing = regions.filter((r) => r.end === index).length;
+    if (closing) cursor += 8 + closing * FRAME_CLOSE;
+    cursor += STEP_GAP;
   });
   const frames = regions.map((region, index) => {
     const opening = regions.filter((r) => r.start === region.start);
@@ -347,8 +359,9 @@ export function sequenceLayout(
         .slice(0, index)
         .filter((r) => r.start <= region.end && r.end >= region.start && r.repoId === region.repoId)
         .length,
-      top: rows[region.start] - 55 - (opening.length - rank) * 32,
-      bottom: rows[region.end] + 70 + closeRank * 24,
+      top:
+        rows[region.start] - space.above(region.start) - 4 - (opening.length - rank) * FRAME_LABEL,
+      bottom: rows[region.end] + space.below(region.end) + 6 + closeRank * FRAME_CLOSE,
       participants,
       boundaryParticipants,
     };
