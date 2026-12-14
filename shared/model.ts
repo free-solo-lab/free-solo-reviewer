@@ -494,6 +494,8 @@ export interface DraftComment {
   id: string;
   body: string;
   evidence: Evidence | null;
+  /** The text selected on a document page when the comment was written, shown marked there. */
+  quote?: string;
   selected: boolean;
   /** A task for Codex in the fix plan, never published to GitHub. */
   forCodex?: boolean;

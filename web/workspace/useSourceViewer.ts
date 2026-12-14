@@ -19,6 +19,7 @@ import { reviewDiffRows } from '../../shared/source-diff';
 import type { CodeComparison } from '../../shared/code-comparison';
 import { api } from '../api';
 import { loadNavigationIndex, loadSnapshotSource } from '../sessions';
+import { isPictureFile } from '../../shared/images';
 import { useReviewDiscussion } from '../useReviewDiscussion';
 import { useViewedFiles } from '../useViewedFiles';
 import { useViewedMethods } from '../useViewedMethods';
@@ -32,6 +33,8 @@ export type SourcePage = {
   comparison?: CodeComparison;
   versionId?: string;
   selection?: Evidence;
+  /** The text selected on a Markdown page for the comment being written. */
+  selectionQuote?: string;
   evidence: Evidence;
   text: string;
   visitId: number;
@@ -145,13 +148,20 @@ export function useSourceViewer({
         ? await loadNavigationIndex(session.id, snapshot.id, evidence.side)
         : undefined;
       let comparison =
-        sourceComparisonId && versionId === 'current' && evidence.side === 'head'
+        sourceComparisonId &&
+        versionId === 'current' &&
+        evidence.side === 'head' &&
+        !isPictureFile(evidence.path)
           ? await api<CodeComparison>(
               `/sessions/${session.id}/code-comparison?${new URLSearchParams({ repoId: evidence.repoId, path: evidence.path, revisionId: sourceComparisonId })}`,
             )
           : undefined;
-      const { text } = comparison ?? (await loadSnapshotSource(session.id, snapshot.id, evidence));
-      if (!comparison && snapshot.reviewBase && evidence.side === 'head') {
+      // A picture has no text: the panel shows the image itself.
+      const picture = isPictureFile(evidence.path);
+      const { text } =
+        comparison ??
+        (picture ? { text: '' } : await loadSnapshotSource(session.id, snapshot.id, evidence));
+      if (!picture && !comparison && snapshot.reviewBase && evidence.side === 'head') {
         const file = snapshot.files.find(
           (f) => f.path === evidence.path || f.oldPath === evidence.path,
         );

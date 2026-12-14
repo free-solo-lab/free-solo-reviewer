@@ -61,7 +61,6 @@ export function restoreDrafts(
           draft.state === 'draft' &&
           item.sessionId === sessionId &&
           item.snapshotId === draft.snapshotId &&
-          item.headSha === draft.headSha &&
           item.round === draft.round,
       );
       if (!local) return draft;
@@ -87,7 +86,8 @@ export function currentDrafts(drafts: ReviewDraft[], snapshotIds: Iterable<strin
 }
 /**
  * Server drafts after the reviewed code moved to new snapshots. Drafts of a snapshot that did
- * not move keep their unsaved local edits.
+ * not move keep their unsaved local edits, on the snapshot's current commit: a snapshot keeps
+ * its id only while its code stays the same, as when the reviewed changes are pushed.
  */
 export function resyncDrafts(local: ReviewDraft[], remote: ReviewDraft[]) {
   let kept = false;
@@ -97,12 +97,11 @@ export function resyncDrafts(local: ReviewDraft[], remote: ReviewDraft[]) {
         draft.state === 'draft' &&
         item.state === 'draft' &&
         item.snapshotId === draft.snapshotId &&
-        item.headSha === draft.headSha &&
         item.round === draft.round,
     );
     if (!edited) return draft;
     kept = true;
-    return edited;
+    return { ...edited, headSha: draft.headSha };
   });
   return { drafts, kept };
 }

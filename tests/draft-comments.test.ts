@@ -81,12 +81,11 @@ describe('durable local review comments', () => {
     cacheDrafts('session', [{ ...added, comments: [] }], storage);
     expect(restoreDrafts('session', [added], storage).drafts[0].comments).toEqual([]);
   });
-  it('cannot restore a draft into a different snapshot, commit, session or submitted review', () => {
+  it('cannot restore a draft into a different snapshot, session or submitted review', () => {
     const storage = memoryStorage();
     cacheDrafts('session', [added], storage);
     for (const remote of [
       { ...draft, snapshotId: 'other' },
-      { ...draft, headSha: 'other' },
       { ...draft, state: 'submitted' as const },
     ]) {
       expect(restoreDrafts('session', [remote], storage)).toEqual({
@@ -95,6 +94,11 @@ describe('durable local review comments', () => {
       });
     }
     expect(restoreDrafts('other', [draft], storage).recovered).toBe(false);
+    // The reviewed code was pushed: the same snapshot now names the pushed commit.
+    expect(restoreDrafts('session', [{ ...draft, headSha: 'pushed' }], storage)).toEqual({
+      drafts: [{ ...added, headSha: 'pushed' }],
+      recovered: true,
+    });
     storage.setItem('review-drafts:session', 'broken-json');
     expect(restoreDrafts('session', [draft], storage).drafts).toEqual([draft]);
   });
@@ -145,13 +149,18 @@ describe('drafts after new commits replace the reviewed snapshot', () => {
     });
     expect(resyncDrafts([replaced], [moved])).toEqual({ drafts: [moved], kept: false });
   });
-  it('does not keep a local copy of another commit or a sent review', () => {
+  it('does not keep a local copy of a sent review', () => {
     const remote = { ...draft, snapshotId: 'other' };
-    for (const local of [
-      { ...added, snapshotId: 'other', headSha: 'old' },
-      { ...added, snapshotId: 'other', state: 'submitted' as const },
-    ])
-      expect(resyncDrafts([local], [remote])).toEqual({ drafts: [remote], kept: false });
+    const local = { ...added, snapshotId: 'other', state: 'submitted' as const };
+    expect(resyncDrafts([local], [remote])).toEqual({ drafts: [remote], kept: false });
+  });
+  it('keeps unsaved edits when the reviewed code is pushed as a new commit', () => {
+    const remote = { ...draft, snapshotId: 'other', headSha: 'pushed' };
+    const local = { ...added, snapshotId: 'other', headSha: 'old' };
+    expect(resyncDrafts([local], [remote])).toEqual({
+      drafts: [{ ...local, headSha: 'pushed' }],
+      kept: true,
+    });
   });
 });
 

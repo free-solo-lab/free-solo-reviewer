@@ -5,6 +5,7 @@ import {
   snapshotRole,
   type FileTreeNode,
 } from '../shared/file-tree';
+import { isPictureFile } from '../shared/images';
 import { fileReviewMarks, reviewFileKey, reviewMarkLabels } from '../shared/review-markers';
 import type { ChangedFile, ReviewUpdate, Scenario, Snapshot } from '../shared/model';
 import { scenarioServices } from '../shared/source-service';
@@ -243,7 +244,8 @@ export function ChangedFilesMenu({
                   viewLoading ||
                   isViewPending(owner, node.path) ||
                   (!owner.headFiles.includes(node.path) &&
-                    !owner.baseFiles.includes(node.file.oldPath ?? node.path))
+                    !owner.baseFiles.includes(node.file.oldPath ?? node.path) &&
+                    !isPictureFile(node.path))
                 }
                 onChange={(event) => onViewed(owner, node.path, event.target.checked)}
                 aria-label={t('{0}: viewed', node.path)}

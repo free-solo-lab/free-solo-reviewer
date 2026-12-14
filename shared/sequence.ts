@@ -34,6 +34,9 @@ const sqlVerbs: Record<string, string> = {
   selectDistinct: 'SELECT',
   selectCount: 'SELECT',
   selectOne: 'SELECT',
+  // A query built with the static DSL runs through the context: `dsl.fetchExists(selectOne()…)`.
+  fetchExists: 'SELECT',
+  fetchCount: 'SELECT',
   insertInto: 'INSERT',
   update: 'UPDATE',
   deleteFrom: 'DELETE',
@@ -41,6 +44,26 @@ const sqlVerbs: Record<string, string> = {
   executeQuery: 'SQL',
   executeUpdate: 'SQL',
   batchUpdate: 'SQL',
+};
+/**
+ * A query start that only builds part of another statement, so it is not a request of its own:
+ * a subquery from jOOQ's static `DSL` (`DSL.select(...)`, `DSL.selectOne()`), the SELECT of an
+ * `INSERT … SELECT` chained after another query start, or a query turned into a table or a field
+ * (`….asTable("t")`) for the statements that follow.
+ */
+const statementPart = (call: IndexedCall, method: IndexedMethod) => {
+  const receiver = call.receiver.replace(/\s+/g, '');
+  const start = `${receiver ? `${receiver}.` : ''}${call.name}(`;
+  return (
+    /^(?:[\w.]*\.)?DSL$/.test(receiver) ||
+    new RegExp(`(?:^|\\.)(?:${Object.keys(sqlVerbs).join('|')})\\(`).test(receiver) ||
+    !!method.callSites?.some(
+      (other) =>
+        /^as(?:Table|Field)$/.test(other.name) &&
+        other.evidence.startLine === call.evidence.startLine &&
+        other.receiver.replace(/\s+/g, '').startsWith(start),
+    )
+  );
 };
 const databaseCode = (m: IndexedMethod) =>
   /repository|dao|persistence/i.test(m.evidence.path) ||
@@ -116,7 +139,12 @@ export function withDatabaseInteractions(
       method.callSites.forEach((call, index) => {
         const active = [...new Set([...scopes, ...call.transactionIds])];
         const location = `${key}:${index}:${active.join(',')}`;
-        if (Object.hasOwn(sqlVerbs, call.name) && (databaseCall(call) || databaseCode(method))) {
+        if (Object.hasOwn(sqlVerbs, call.name) && statementPart(call, method)) {
+          // Nothing to follow: it is a piece of the query drawn for the statement it belongs to.
+        } else if (
+          Object.hasOwn(sqlVerbs, call.name) &&
+          (databaseCall(call) || databaseCode(method))
+        ) {
           offer({
             key: `${location}:${occurrence}`,
             label: `${sqlVerbs[call.name]} · ${stem(method.evidence.path)}.${method.name}`,

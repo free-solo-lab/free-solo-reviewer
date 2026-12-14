@@ -2,6 +2,9 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import type { Evidence } from '../../shared/model';
 import { Icon, IconButton } from '../icons';
 import { SourceCode } from '../components';
+import { PictureFile, pictureVersions } from '../image-view';
+import { isPictureFile } from '../../shared/images';
+import { snapshotImageUrl } from '../sessions';
 import { api } from '../api';
 import { useWorkspace } from './state';
 import { editableLineChunks, isWrongBranch } from '../../shared/code-edits';
@@ -149,6 +152,8 @@ export function SourcePanel({
     !!source &&
     !sourceReadOnly &&
     source.evidence.side === 'head' &&
+    // A picture is shown, not edited as text.
+    !isPictureFile(source.evidence.path) &&
     !!(sourceSnapshot?.local || sourceSnapshot?.pr);
   const activeBuffer = buffer?.key === fileKey && canEdit ? buffer.value : null;
   const activeEdit = useSyncExternalStore(
@@ -302,7 +307,16 @@ export function SourcePanel({
             });
             return;
           }
-          if (addComment(comment, sourceSelection!, forCodex)) {
+          if (
+            addComment(
+              comment,
+              sourceSelection!,
+              forCodex,
+              undefined,
+              undefined,
+              source.selection ? source.selectionQuote : undefined,
+            )
+          ) {
             setComment('');
             setSource({ ...source, selection: undefined });
           }
@@ -318,6 +332,21 @@ export function SourcePanel({
       </button>
     </div>
   ) : null;
+  // A scenario's code flow marks methods only, not whole files.
+  const viewedToggle = sourceSnapshot && !flow && (
+    <label className="source-method-viewed">
+      <input
+        type="checkbox"
+        checked={fileViews.isViewed(sourceSnapshot, source.evidence.path)}
+        disabled={fileViews.loading || fileViews.isPending(sourceSnapshot, source.evidence.path)}
+        onChange={(event) =>
+          void fileViews.setViewed(sourceSnapshot, source.evidence.path, event.target.checked)
+        }
+      />
+      {t('Viewed')}
+    </label>
+  );
+  const picture = isPictureFile(source.evidence.path);
   return (
     <>
       {/* In a scenario's code flow the block heading names the class; the path is not repeated. */}
@@ -414,143 +443,153 @@ export function SourcePanel({
           </button>
         </p>
       )}
-      <SourceCode
-        onSqlSelect={
-          sourceSnapshot
-            ? (evidence) =>
-                setSqlTarget({
-                  evidence,
-                  snapshotId: sourceSnapshot.id,
-                  versionId: source.versionId ?? 'current',
-                })
-            : undefined
-        }
-        annotations={{
-          has: (line) => questionsAtLine(fileQuestions, line).length > 0,
-          at: (line) =>
-            questionsAtLine(fileQuestions, line).map((question) => (
-              <CodeQuestionCard
-                key={question.id}
-                question={question}
-                onComment={
-                  sourceReadOnly ? undefined : () => writeFrom(question.evidence, 'review')
-                }
-                onTask={sourceReadOnly ? undefined : () => writeFrom(question.evidence, 'codex')}
-                onAgain={() =>
-                  void codeQuestions
-                    .remove(question.id)
-                    .then(() => askCodex(question.evidence, question.question))
-                }
-                onDelete={() => void codeQuestions.remove(question.id)}
-              />
-            )),
-        }}
-        ranges={ranges}
-        strictRanges={strictRanges}
-        autoScroll={!flow}
-        changeNavigation={!flow}
-        toolbarActions={
-          <>
-            {/* A scenario's code flow marks methods only, not whole files. */}
-            {sourceSnapshot && !flow && (
-              <label className="source-method-viewed">
-                <input
-                  type="checkbox"
-                  checked={fileViews.isViewed(sourceSnapshot, source.evidence.path)}
-                  disabled={
-                    fileViews.loading || fileViews.isPending(sourceSnapshot, source.evidence.path)
-                  }
-                  onChange={(event) =>
-                    void fileViews.setViewed(
-                      sourceSnapshot,
-                      source.evidence.path,
-                      event.target.checked,
-                    )
-                  }
-                />
-                {t('Viewed')}
-              </label>
+      {picture && sourceSnapshot && sessionData ? (
+        <>
+          <div className="code-toolbar">
+            <div className="source-toolbar-actions">{viewedToggle}</div>
+          </div>
+          <PictureFile
+            path={source.evidence.path}
+            versions={pictureVersions(
+              source.evidence,
+              source.comparison?.file ?? (sourceChangedFile || undefined),
+              (side, path) =>
+                snapshotImageUrl(sessionData.id, sourceSnapshot.id, {
+                  repoId: source.evidence.repoId,
+                  side,
+                  path,
+                }),
             )}
-          </>
-        }
-        inlineEditing={
-          canEdit && activeEdit
-            ? {
-                chunks: activeEdit.chunks,
-                onEdit: (chunks, caret) => updateEditing(chunks, caret),
-                onSave: () => void activeBuffer?.flush(true),
-                onUndo: (redo) => activeBuffer?.undo(redo),
-              }
-            : undefined
-        }
-        links={codeLinks}
-        onDefinition={followDefinition}
-        visitId={source.visitId}
-        position={source.position}
-        viewportRef={sourceViewport}
-        text={source.text}
-        evidence={source.evidence}
-        selection={source.selection}
-        changedFile={source.comparison?.file ?? (sourceChangedFile || undefined)}
-        comparison={source.comparison}
-        previousComments={sourcePreviousDrafts
-          .flatMap((draft) => draft.comments)
-          .filter(
+          />
+        </>
+      ) : (
+        <SourceCode
+          onSqlSelect={
+            sourceSnapshot
+              ? (evidence) =>
+                  setSqlTarget({
+                    evidence,
+                    snapshotId: sourceSnapshot.id,
+                    versionId: source.versionId ?? 'current',
+                  })
+              : undefined
+          }
+          annotations={{
+            has: (line) => questionsAtLine(fileQuestions, line).length > 0,
+            at: (line) =>
+              questionsAtLine(fileQuestions, line).map((question) => (
+                <CodeQuestionCard
+                  key={question.id}
+                  question={question}
+                  onComment={
+                    sourceReadOnly ? undefined : () => writeFrom(question.evidence, 'review')
+                  }
+                  onTask={sourceReadOnly ? undefined : () => writeFrom(question.evidence, 'codex')}
+                  onAgain={() =>
+                    void codeQuestions
+                      .remove(question.id)
+                      .then(() => askCodex(question.evidence, question.question))
+                  }
+                  onDelete={() => void codeQuestions.remove(question.id)}
+                />
+              )),
+          }}
+          ranges={ranges}
+          strictRanges={strictRanges}
+          autoScroll={!flow}
+          changeNavigation={!flow}
+          toolbarActions={viewedToggle}
+          inlineEditing={
+            canEdit && activeEdit
+              ? {
+                  chunks: activeEdit.chunks,
+                  onEdit: (chunks, caret) => updateEditing(chunks, caret),
+                  onSave: () => void activeBuffer?.flush(true),
+                  onUndo: (redo) => activeBuffer?.undo(redo),
+                }
+              : undefined
+          }
+          imageUrl={
+            sessionData && sourceSnapshot
+              ? (path) =>
+                  snapshotImageUrl(sessionData.id, sourceSnapshot.id, {
+                    repoId: source.evidence.repoId,
+                    side: source.evidence.side,
+                    path,
+                  })
+              : undefined
+          }
+          links={codeLinks}
+          onDefinition={followDefinition}
+          visitId={source.visitId}
+          position={source.position}
+          viewportRef={sourceViewport}
+          text={source.text}
+          evidence={source.evidence}
+          selection={source.selection}
+          changedFile={source.comparison?.file ?? (sourceChangedFile || undefined)}
+          comparison={source.comparison}
+          previousComments={sourcePreviousDrafts
+            .flatMap((draft) => draft.comments)
+            .filter(
+              (comment) =>
+                !sourcePreviousThreads.some((thread) => thread.localCommentId === comment.id),
+            )}
+          previousDiscussions={sourcePreviousThreads}
+          onHistoricalSource={(evidence) => void navigatePreviousCode(evidence)}
+          comments={sourceComments.filter(
             (comment) =>
-              !sourcePreviousThreads.some((thread) => thread.localCommentId === comment.id),
+              !comment.outdated &&
+              !sourceThreads.some((thread) => thread.localCommentId === comment.id),
           )}
-        previousDiscussions={sourcePreviousThreads}
-        onHistoricalSource={(evidence) => void navigatePreviousCode(evidence)}
-        comments={sourceComments.filter(
-          (comment) =>
-            !comment.outdated &&
-            !sourceThreads.some((thread) => thread.localCommentId === comment.id),
-        )}
-        deletableCommentIds={
-          new Set(
-            drafts
-              .filter(
-                (draft) =>
-                  draft.state === 'draft' &&
-                  draft.snapshotId === (sourceSnapshot && reviewSnapshotId(sourceSnapshot)),
-              )
-              .flatMap((draft) => draft.comments.map((comment) => comment.id)),
-          )
-        }
-        discussions={sourceThreads}
-        discussionSessionId={sessionData?.id}
-        onDiscussionReply={reviewDiscussion.reply}
-        onDiscussionReaction={reviewDiscussion.react}
-        onDeleteComment={
-          sourceReadOnly
-            ? undefined
-            : (id) => {
-                const target = drafts.find(
+          deletableCommentIds={
+            new Set(
+              drafts
+                .filter(
                   (draft) =>
-                    draft.snapshotId === (sourceSnapshot && reviewSnapshotId(sourceSnapshot)) &&
-                    draft.headSha === sourceSnapshot?.headSha &&
                     draft.state === 'draft' &&
-                    draft.comments.some((comment) => comment.id === id),
-                );
-                if (target)
-                  updateDraft({
-                    ...target,
-                    comments: target.comments.filter((comment) => comment.id !== id),
-                  });
-              }
-        }
-        methods={methodViews.methods}
-        methodPending={methodViews.pending}
-        methodError={methodViews.error}
-        onMethodViewed={(entry, viewed) => void methodViews.setViewed(entry, viewed)}
-        commentEditor={sourceReadOnly ? undefined : commentForm}
-        onSelect={(line, reference) =>
-          setSource({
-            ...source,
-            selection: reference ?? { ...source.evidence, startLine: line, endLine: line },
-          })
-        }
-      />
+                    draft.snapshotId === (sourceSnapshot && reviewSnapshotId(sourceSnapshot)),
+                )
+                .flatMap((draft) => draft.comments.map((comment) => comment.id)),
+            )
+          }
+          discussions={sourceThreads}
+          discussionSessionId={sessionData?.id}
+          onDiscussionReply={reviewDiscussion.reply}
+          onDiscussionReaction={reviewDiscussion.react}
+          onDeleteComment={
+            sourceReadOnly
+              ? undefined
+              : (id) => {
+                  const target = drafts.find(
+                    (draft) =>
+                      draft.snapshotId === (sourceSnapshot && reviewSnapshotId(sourceSnapshot)) &&
+                      draft.headSha === sourceSnapshot?.headSha &&
+                      draft.state === 'draft' &&
+                      draft.comments.some((comment) => comment.id === id),
+                  );
+                  if (target)
+                    updateDraft({
+                      ...target,
+                      comments: target.comments.filter((comment) => comment.id !== id),
+                    });
+                }
+          }
+          methods={methodViews.methods}
+          methodPending={methodViews.pending}
+          methodError={methodViews.error}
+          onMethodViewed={(entry, viewed) => void methodViews.setViewed(entry, viewed)}
+          commentEditor={sourceReadOnly ? undefined : commentForm}
+          selectionQuote={source.selectionQuote}
+          onSelect={(line, reference, quote) =>
+            setSource({
+              ...source,
+              selection: reference ?? { ...source.evidence, startLine: line, endLine: line },
+              selectionQuote: quote,
+            })
+          }
+        />
+      )}
     </>
   );
 }

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Snapshot } from '../shared/model.js';
 import { fileViewScope, reviewFilePath, type FileViewStatus } from '../shared/viewed-files.js';
-import { readSource } from './repository.js';
+import { readImage, readSource } from './repository.js';
+import { isPictureFile, isRemovedStatus } from '../shared/images.js';
 import { Store } from './store.js';
 import { AppError } from './process.js';
 import { t } from '../shared/i18n.js';
@@ -12,6 +13,23 @@ export class ViewedFiles {
     const canonical = reviewFilePath(snapshot, path);
     const present = snapshot.headFiles.includes(canonical);
     const changed = snapshot.files.find((file) => file.path === canonical);
+    // A picture is not among the snapshot's text files: its version is the picture itself.
+    if (!present && isPictureFile(canonical)) {
+      const repo = this.store.repository(snapshot.repoId);
+      if (!repo) throw new AppError(t('Repository not found.'), 404);
+      const removed = !!changed && isRemovedStatus(changed.status);
+      const image = await readImage(repo.path, snapshot, {
+        side: removed ? 'base' : 'head',
+        path: removed ? (changed.oldPath ?? canonical) : canonical,
+      });
+      return {
+        path: canonical,
+        hash: createHash('sha256')
+          .update(removed ? 'picture-deleted\0' : 'picture\0')
+          .update(image)
+          .digest('hex'),
+      };
+    }
     if (!present && !changed)
       throw new AppError(t('The file is missing in the snapshot tree.'), 404);
     const text = await readSource(snapshot, {
@@ -38,7 +56,8 @@ export class ViewedFiles {
             if (
               path !== mark.path ||
               (!snapshot.headFiles.includes(path) &&
-                !snapshot.files.some((file) => file.path === path))
+                !snapshot.files.some((file) => file.path === path) &&
+                !isPictureFile(path))
             )
               return null;
             try {

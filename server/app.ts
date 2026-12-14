@@ -43,6 +43,7 @@ import {
   createSnapshot,
   createLocalSnapshot,
   readSource,
+  readImage,
   changedFiles,
   workingSources,
   snapshotContent,
@@ -83,6 +84,7 @@ import {
   setLanguage,
   t,
 } from '../shared/i18n.js';
+import { imageType } from '../shared/images.js';
 import { sourceIdentity, ensureReviewWorkflow } from '../shared/review-workflow.js';
 import { remapEvidence } from './source-remap.js';
 import { snapshotDiff } from './snapshot-diff.js';
@@ -1571,6 +1573,27 @@ export function createApp(
         : s.snapshots.find((snap) => snap.repoId === q.repoId);
     if (!snap || snap.repoId !== q.repoId) throw new AppError(t('Repository not found.'), 404);
     return { text: await readSource(snap, q) };
+  });
+  // Pictures of the reviewed code, for image files and the images of Markdown documents.
+  app.get<{ Params: { id: string } }>('/api/sessions/:id/image', async (req, reply) => {
+    const q = z
+      .object({
+        repoId: z.string(),
+        side: z.enum(['base', 'head']),
+        path: z.string(),
+        snapshotId: z.string(),
+      })
+      .parse(req.query);
+    const snap = anySnapshot(session(req.params.id), q.snapshotId);
+    const repo = snap.repoId === q.repoId ? store.repository(q.repoId) : undefined;
+    if (!repo) throw new AppError(t('Repository not found.'), 404);
+    const image = await readImage(repo.path, snap, q);
+    // Opened on its own, an SVG must not run scripts or load anything.
+    return reply
+      .header('Content-Type', imageType(q.path)!)
+      .header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+      .header('Cache-Control', 'private, max-age=300')
+      .send(image);
   });
   app.get<{ Params: { id: string } }>('/api/sessions/:id/code-comparison', async (req) => {
     const query = z

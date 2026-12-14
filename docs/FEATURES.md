@@ -34,7 +34,13 @@ The viewer shows the full source with added (`+`, green) and removed (`−`, red
 
 **Viewed** marks are stored in SQLite and tied to the PR, the path and the content hash: a new SHA with the same content keeps the mark, a changed file becomes unviewed again. Methods can be marked separately.
 
-Drafts are saved to SQLite automatically after a short pause; a browser backup restores changes if the page reloads before the server answers. Restoring is limited to the same session, snapshot and head SHA.
+Markdown files have a switch in the code toolbar: **Source text**, **Source and preview side by side** and **Preview**. Code under review opens as text, so its changes stay visible; the choice is remembered in the browser.
+
+In the preview, select any text and press **Comment**: the comment goes to the source lines the selection came from (a table row, a line of a wrapped paragraph, a line of a code block) and shows under those lines in the text. On the page it reads like a reader's note: the selected phrase stays marked, a mark on the margin counts the remarks of that line, and pointing at either opens them; a click on the mark keeps the card open. Comments written in the text, GitHub discussions and questions to Codex mark their whole lines.
+
+Pictures are shown too: an image file opens as the picture (a changed one as **Before** and **After**), and the images of a Markdown document load from the same commit, relative to the document's folder. Images from other sites stay links.
+
+Drafts are saved to SQLite automatically after a short pause; a browser backup restores changes if the page reloads before the server answers. Restoring is limited to the same session and snapshot; when the reviewed code is pushed as a new commit, the drafts move to that commit.
 
 ## Publishing a review
 
