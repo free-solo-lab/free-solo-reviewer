@@ -24,6 +24,7 @@ export const draftInputSchema = z.object({
         id: z.string(),
         body: z.string().min(1).max(20_000),
         evidence: evidenceSchema.nullable(),
+        quote: z.string().max(2000).optional(),
         selected: z.boolean(),
         forCodex: z.boolean().optional(),
         discussionId: z.string().max(200).optional(),

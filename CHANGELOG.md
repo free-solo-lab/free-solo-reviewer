@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-14
+
+A minor release: Markdown files can be read as a document and commented right in the preview, like notes in a reader; pictures are shown, in Markdown and as image files; the Codex console takes tasks after the analysis. Drafts remember the phrase a preview comment was made on; nothing needs preparation.
+
+### Added
+
+- Markdown files have a switch in the code toolbar: **Source text**, **Source and preview side by side** and **Preview**. The preview is centered at a comfortable reading width; code under review still opens as text, and the choice is remembered.
+- Comments in the Markdown preview: select any text, a table cell or a line of a code block and press **Comment**; the comment lands on the source lines the selection came from and reaches GitHub on them. On the page it reads like a reader's note: the selected phrase stays marked, a mark on the margin counts the remarks of the line, pointing at either opens them, and a click on the mark keeps the card open. Comments written in the text, GitHub discussions and questions to Codex mark their whole lines.
+- Image files open as pictures, a changed one as **Before** and **After**, and can be marked **Viewed**.
+- After the analysis is complete, the analysis console talks to Codex in the working folder, like the Codex window: a message becomes a Codex task, or the answer to the question Codex is waiting for.
+
+### Fixed
+
+- Images in Markdown documents were not shown; they now load from the same commit, relative to the document's folder. Images from other sites stay links.
+- Unsaved draft edits were dropped when the reviewed code was pushed as a new commit; the drafts now follow the pushed commit.
+- jOOQ subqueries (`DSL.select(…)`, `selectOne()` inside `fetchExists`), the SELECT of an `INSERT … SELECT` and queries turned into a table with `asTable` are no longer drawn as separate database requests; `fetchExists` and `fetchCount` count as SELECT.
+
+### Security
+
+- `dompurify` 3.5.1, `ws` 8.23.2, `react-router` 7.18.7 and `cross-spawn` 7.1.2; the scoped `overrides` now require patched `glob` 14.0.9 for `@fastify/static` and `minimatch` 11.0.13 for `@swagger-api/apidom-reference`.
+
 ## [0.5.0] — 2026-11-30
 
 A minor release: an **Interface** section for reviewing the user interface, end-to-end scenarios across services, a scenario's description in the menu beside its code, questions to Codex about selected code, new Codex tasks after a PR is published and a reworked PR dialog. The local Kotlin parser was replaced: saved reviews are indexed again when opened; nothing else needs preparation.
@@ -183,7 +204,8 @@ The first public alpha. Features, the data format and settings may still change.
 - Replies and reactions for every reviewer comment on the **Comments** page: line comments, conversation comments and review summaries.
 - Secret scanning and `shellcheck` in CI; issue and pull request templates.
 
-[Unreleased]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.2.1...v0.3.0

@@ -3067,6 +3067,234 @@ main.full-workspace-page {
   max-height: none;
   flex: 1;
 }
+.inline-source-panel > .markdown-preview,
+.inline-source-panel > .markdown-split {
+  min-height: 0;
+  flex: 1;
+}
+/* A Markdown file as a page: alone, or beside its code with each side scrolling on its own. */
+.markdown-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 20px 28px 32px;
+  background: white;
+}
+.markdown-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.markdown-split > .source-code,
+.markdown-split > .markdown-preview {
+  min-height: 0;
+  overflow: auto;
+}
+.markdown-split > .markdown-preview {
+  border-left: 1px solid var(--border);
+}
+.markdown-view-switch > button {
+  width: 30px;
+  padding-block: 3px;
+}
+/* A readable column in the middle of the pane, however wide the window is. */
+.markdown-document {
+  max-width: 900px;
+  margin-inline: auto;
+  color: #3d3d3d;
+}
+.markdown-document h1,
+.markdown-document h2 {
+  color: #262626;
+  margin: 26px 0 12px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.markdown-document h1 {
+  font-size: 22px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.markdown-document h2 {
+  font-size: 18px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.markdown-document h3 {
+  font-size: 15.5px;
+}
+.markdown-document h4 {
+  font-size: 14px;
+}
+/* Pictures in documents keep to the page's width. */
+.markdown-document .markdown-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px auto;
+  border-radius: 4px;
+}
+/* An image file of the review: the picture on a checkerboard, so transparency shows. */
+.picture-file {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 24px;
+  padding: 24px;
+}
+.picture-file-version {
+  margin: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.picture-file-version figcaption {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.picture-file-version img {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  background-color: #fff;
+  background-image:
+    linear-gradient(45deg, #eee 25%, transparent 25%),
+    linear-gradient(-45deg, #eee 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #eee 75%),
+    linear-gradient(-45deg, transparent 75%, #eee 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+}
+.picture-file-error {
+  color: var(--muted);
+}
+/* Comments on a fragment of the page: the button by the selection, the marked lines, cards. */
+.markdown-preview {
+  position: relative;
+}
+.markdown-comment-button {
+  position: absolute;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid #d0a22d;
+  border-radius: 6px;
+  background: #fff3bf;
+  color: #5c4511;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px #0000001f;
+  cursor: pointer;
+}
+.markdown-comment-button:hover {
+  background: #ffe69a;
+}
+.markdown-document .markdown-selected {
+  background: #fff3bf;
+  box-shadow:
+    -10px 0 0 #fff3bf,
+    -13px 0 0 #d0a22d;
+}
+.markdown-document tr.markdown-selected > td,
+.markdown-document tr.markdown-selected > th {
+  background: #fff3bf;
+}
+/* Remarks on a document page, as in a reader: marked text, a mark on the margin, a card. */
+::highlight(review-mark) {
+  background-color: #fbeeb8;
+  text-decoration: underline 2px #e2b93b;
+}
+::highlight(review-mark-active) {
+  background-color: #ffdd75;
+}
+::highlight(review-draft) {
+  background-color: #fff3bf;
+}
+.markdown-mark {
+  position: absolute;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  min-width: 22px;
+  padding: 0 4px;
+  justify-content: center;
+  border: 1px solid #e2c56b;
+  border-radius: 10px;
+  background: #fff8d6;
+  color: #7a5b14;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.markdown-mark:hover,
+.markdown-mark.active {
+  background: #ffe69a;
+}
+.markdown-mark-card {
+  position: absolute;
+  z-index: 6;
+  width: min(480px, calc(100% - 16px));
+  max-height: 60vh;
+  overflow: auto;
+  border: 1px solid #e2d6ad;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 24px #0000002a;
+  font-size: 13px;
+  line-height: 1.5;
+}
+/* The page keeps a margin for its marks. */
+.markdown-preview.markdown-preview-marked {
+  padding-right: 44px;
+}
+.markdown-mark-card > .code-comment-thread {
+  position: static;
+  padding: 0;
+  border-block: 0;
+  background: none;
+}
+.markdown-mark-card .code-comment-card {
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.markdown-mark-card > * + * {
+  border-top: 1px solid var(--border);
+}
+.markdown-notes {
+  margin: 10px 0 18px;
+  color: var(--text, #262626);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.markdown-notes > .code-comment-thread,
+.markdown-notes > .source-inline-comment {
+  position: static;
+  border: 1px solid #eadfb9;
+  border-radius: 6px;
+}
+.markdown-notes > * + * {
+  margin-top: 8px;
+}
 .review-draft-dialog {
   max-width: 760px;
 }

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ItemView } from '../ui/ViewSwitch';
 import { useMatch, useNavigate, useSearchParams } from 'react-router';
+import { snapshotFileSide } from '../../shared/images';
 import type { Evidence, Repository, ReviewDraft } from '../../shared/model';
 import { databaseOwner } from '../../shared/sequence';
 import { api } from '../api';
@@ -315,6 +316,8 @@ export function useWorkspaceState() {
     versionId?: string,
     /** A comment without lines still belongs to one repository, e.g. a GitHub discussion. */
     origin?: { repoId: string; discussionId?: string },
+    /** The text selected on a document page, marked there with the comment. */
+    quote?: string,
   ) {
     if (reviewVersion && (versionId ?? source?.versionId) !== 'current') return false;
     const target = draftForEvidence(evidence, origin?.repoId ?? evidence?.repoId);
@@ -330,6 +333,7 @@ export function useWorkspaceState() {
           id: crypto.randomUUID(),
           body,
           evidence,
+          ...(quote && { quote }),
           selected: !forCodex,
           ...(forCodex && { forCodex }),
           ...(origin?.discussionId && { discussionId: origin.discussionId }),
@@ -416,7 +420,7 @@ export function useWorkspaceState() {
     void openSource({
       repoId: currentSnapshot.repoId,
       path: selectedPath,
-      side: currentSnapshot.headFiles.includes(selectedPath) ? 'head' : 'base',
+      side: snapshotFileSide(currentSnapshot, selectedPath),
       startLine: 1,
       endLine: 1,
     }).finally(() => openingCode.current--);

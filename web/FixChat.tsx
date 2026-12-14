@@ -11,6 +11,7 @@ import { cx } from './ui/cx';
 import { useWorkspace } from './workspace/state';
 import styles from './FixChat.module.css';
 import { FixPlan } from './FixPlan';
+import { addCodexTask, workingSnapshots } from './codex-task';
 import { errorMessage } from '../shared/errors';
 import { t } from '../shared/i18n';
 import { fileChangesSummary, fixCommandSummary } from '../shared/command-summary';
@@ -41,8 +42,7 @@ export function FixChatWindow({
   onRefresh: () => Promise<void>;
   onClose: () => void;
 }) {
-  // Codex edits a working folder: local changes, or a PR checked out in the repository.
-  const locals = snapshots.filter((snapshot) => snapshot.local || snapshot.pr);
+  const locals = workingSnapshots(snapshots);
   const { drafts, openSource, updateDraft } = useWorkspace();
   const [repoId, setRepoId] = useState(locals[0]?.repoId ?? '');
   const queryClient = useQueryClient();
@@ -155,24 +155,14 @@ export function FixChatWindow({
       setBusy(false);
     }
   };
-  /**
-   * A task written in the chat becomes a Codex step of the review, like a task on code lines but
-   * without them, and runs at once; it stays in the review's steps and history.
-   */
   const giveTask = async () => {
-    const draft = drafts.find((item) => item.snapshotId === snapshot?.id && item.state === 'draft');
-    if (!draft) {
-      setError(t('Open the review of this version first: the task is kept in its draft.'));
+    let id: string;
+    try {
+      id = addCodexTask(drafts, snapshot, message, updateDraft);
+    } catch (error) {
+      setError(errorMessage(error));
       return;
     }
-    const id = crypto.randomUUID();
-    updateDraft({
-      ...draft,
-      comments: [
-        ...draft.comments,
-        { id, body: message.trim(), evidence: null, selected: false, forCodex: true },
-      ],
-    });
     await start('step', { stepId: id });
   };
   const respond = async (answer?: string, approved?: boolean, acceptChanges?: boolean) => {

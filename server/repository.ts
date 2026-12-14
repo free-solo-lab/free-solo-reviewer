@@ -15,6 +15,7 @@ import type {
 } from '../shared/model.js';
 import { patchLines } from '../shared/patch.js';
 import { t } from '../shared/i18n.js';
+import { imageType } from '../shared/images.js';
 
 export async function connectRepository(path: string): Promise<Repository> {
   const root = await realpath(path);
@@ -511,6 +512,50 @@ export async function readSource(
   const actual = await realpath(path);
   safePath(root, relative(root, actual));
   return readFile(path, 'utf8');
+}
+/** Pictures larger than this are not shown in the review. */
+const IMAGE_LIMIT = 25 * 1024 * 1024;
+
+/**
+ * A picture of the reviewed code. Snapshots keep text only, so it is read from the repository:
+ * from the snapshot's commit, or for a local review's current side from the working folder.
+ */
+export async function readImage(
+  repoPath: string,
+  snapshot: Snapshot,
+  evidence: Pick<Evidence, 'side' | 'path'>,
+): Promise<Buffer> {
+  const { side, path } = evidence;
+  if (!imageType(path)) throw new AppError(t('Only pictures can be shown this way.'), 415);
+  if (path.includes('\n') || excluded.test(path))
+    throw new AppError(t('The file is missing in the snapshot.'), 404);
+  const local = snapshot.local ?? snapshot.working;
+  if (local && side === 'head') {
+    const root = await realpath(repoPath);
+    const file = safePath(root, path);
+    try {
+      const actual = await realpath(file);
+      safePath(root, relative(root, actual));
+      const info = await lstat(actual);
+      if (info.isFile() && info.size <= IMAGE_LIMIT) return await readFile(actual);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+    }
+  }
+  safePath(repoPath, path);
+  const commit = snapshot.local
+    ? side === 'head'
+      ? snapshot.local.headCommit
+      : snapshot.local.baseCommit
+    : side === 'head'
+      ? snapshot.headSha
+      : snapshot.mergeBase;
+  if (!isSha(commit)) throw new AppError(t('Invalid commit SHA.'));
+  const [blob] = await readBlobs(repoPath, [`${commit}:${path}`]).catch(() => {
+    throw new AppError(t('The file is missing in the snapshot.'), 404);
+  });
+  if (blob.length > IMAGE_LIMIT) throw new AppError(t('The picture is too large to show.'), 413);
+  return blob;
 }
 export function inlineLocation(
   snapshot: Snapshot,

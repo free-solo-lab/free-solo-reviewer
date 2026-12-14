@@ -22,7 +22,17 @@ import { discussionAtLine, type CodeDiscussion } from '../shared/discussion-thre
 import { DiscussionThread } from './DiscussionThread';
 import type { MethodView } from '../shared/viewed-methods';
 import { commentsAtLine } from '../shared/review-comments';
+import { resolveImagePath } from '../shared/images';
 import { Markdown } from './Markdown';
+import {
+  MarkdownPreview,
+  MarkdownSplit,
+  MarkdownViewSwitch,
+  isMarkdownPath,
+  useMarkdownView,
+  type PreviewComments,
+  type PreviewMark,
+} from './markdown-view';
 import { serviceGroups } from '../shared/graph';
 import { databaseFile, databaseOwner } from '../shared/sequence';
 import { sourceMethodRows } from '../shared/source-methods';
@@ -920,7 +930,11 @@ export function SourceCode({
   deletableCommentIds,
   annotations,
   onSqlSelect,
+  imageUrl,
+  selectionQuote,
 }: {
+  /** The address of a picture of the repository at this file's side, for Markdown pages. */
+  imageUrl?: (path: string) => string;
   /** Opens the SQL of a query method in the side panel; its button sits on the method's bar. */
   onSqlSelect?: (evidence: Evidence) => void;
   deletableCommentIds?: Set<string>;
@@ -963,13 +977,19 @@ export function SourceCode({
   viewportRef?: React.MutableRefObject<HTMLDivElement | null>;
   text: string;
   evidence: Evidence;
-  onSelect: (line: number, evidence?: Evidence) => void;
+  /** The text selected on a Markdown page for the comment being written. */
+  selectionQuote?: string;
+  onSelect: (line: number, evidence?: Evidence, quote?: string) => void;
 }) {
   const [expandedMethods, setExpandedMethods] = useState<Set<string>>(new Set());
   const [collapsedMethods, setCollapsedMethods] = useState<Set<string>>(new Set());
   /** Unchanged code opened with the fold arrows, by the first row of each fold. */
   const [foldReveals, setFoldReveals] = useState<Map<number, FoldReveal>>(new Map());
   const [codeContext, setCodeContext] = useCodeContext();
+  // Markdown can be read as a page too; every other file stays code.
+  const markdown = isMarkdownPath(evidence.path);
+  const [markdownView, setMarkdownView] = useMarkdownView();
+  const shownView = markdown ? markdownView : 'source';
   useEffect(() => {
     setExpandedMethods(new Set());
     setCollapsedMethods(new Set());
@@ -1403,6 +1423,93 @@ export function SourceCode({
       );
     }
   };
+  /** A remark on this file's side, which its Markdown page can show. */
+  const ownLine = (line?: Evidence | null) =>
+    !!line &&
+    line.repoId === evidence.repoId &&
+    line.side === evidence.side &&
+    line.path === evidence.path;
+  const markdownImages = (src: string) => {
+    const path = resolveImagePath(evidence.path, src);
+    return path && imageUrl ? imageUrl(path) : null;
+  };
+  const deletableIds =
+    deletableCommentIds ??
+    (comparison ? new Set(comments.map((comment) => comment.id)) : undefined);
+  /** Remarks shown as marked fragments of the page, opened by pointing at them. */
+  const previewMarks = (): PreviewMark[] => {
+    const marks: PreviewMark[] = comments
+      .filter((comment) => ownLine(comment.evidence))
+      .map((comment) => ({
+        id: `comment:${comment.id}`,
+        start: comment.evidence!.startLine,
+        end: comment.evidence!.endLine,
+        quote: comment.quote,
+        content: (
+          <CodeComments
+            comments={[comment]}
+            onDelete={onDeleteComment}
+            deletableIds={deletableIds}
+          />
+        ),
+      }));
+    for (const thread of currentDiscussions)
+      if (thread.evidence?.path === evidence.path && thread.evidence.side === evidence.side)
+        marks.push({
+          id: `discussion:${thread.root.repoId}:${thread.root.id}`,
+          start: thread.evidence.startLine,
+          end: thread.evidence.endLine,
+          content: (
+            <DiscussionThread
+              thread={thread}
+              sessionId={discussionSessionId}
+              onReply={onDiscussionReply}
+              onReact={onDiscussionReaction}
+            />
+          ),
+        });
+    for (let line = 1; annotations && line <= lines.length; line++) {
+      const at = { ...evidence, startLine: line, endLine: line };
+      if (annotations.has(at))
+        marks.push({ id: `note:${line}`, start: line, end: line, content: annotations.at(at) });
+    }
+    return marks;
+  };
+  /**
+   * A Markdown page takes comments on a fragment selected in its text and shows them as marked
+   * fragments, like a reader. Only the comment being written opens under its block; beside the
+   * code it opens in the code, so only one is open.
+   */
+  const previewComments = (withEditor: boolean): PreviewComments => ({
+    selected:
+      selection && ownLine(selection)
+        ? { start: selection.startLine, end: selection.endLine, quote: selectionQuote }
+        : undefined,
+    marks: previewMarks(),
+    onComment: (startLine, endLine, quote) => {
+      const range = { ...evidence, startLine, endLine };
+      selectionAnchor.current = { ...range, endLine: startLine };
+      onSelect(startLine, range, quote);
+    },
+    notes: (start, end) =>
+      withEditor &&
+      commentEditor &&
+      selection &&
+      ownLine(selection) &&
+      selection.endLine >= start &&
+      selection.endLine <= end ? (
+        <div className="markdown-notes" data-notes>
+          <div
+            className="source-inline-comment"
+            ref={editor}
+            role="region"
+            aria-label={t('Comment on the selected fragment')}
+          >
+            {commentEditor}
+          </div>
+        </div>
+      ) : null,
+  });
   useEffect(() => {
     if (!autoScroll) return;
     ref.current
@@ -1445,8 +1552,14 @@ export function SourceCode({
           {!ranges && changeBlocks.length > 0 && (
             <CodeContextSwitch value={codeContext} onChange={setCodeContext} />
           )}
+          {markdown && <MarkdownViewSwitch value={markdownView} onChange={setMarkdownView} />}
           {methodError && <span role="alert">{methodError}</span>}
           {toolbarActions && <div className="source-toolbar-actions">{toolbarActions}</div>}
+        </div>
+      )}
+      {!changeNavigation && markdown && (
+        <div className="code-toolbar">
+          <MarkdownViewSwitch value={markdownView} onChange={setMarkdownView} />
         </div>
       )}
       {!changeNavigation && methodError && (
@@ -1454,324 +1567,348 @@ export function SourceCode({
           {methodError}
         </p>
       )}
-      <div
-        className={`source-code syntax-light ${dragRange ? 'source-dragging' : ''} ${inlineEditing ? 'source-editable' : ''}`}
-        contentEditable={inlineEditing ? true : undefined}
-        suppressContentEditableWarning
-        spellCheck={inlineEditing ? false : undefined}
-        autoCorrect={inlineEditing ? 'off' : undefined}
-        autoCapitalize={inlineEditing ? 'off' : undefined}
-        role={inlineEditing ? 'textbox' : undefined}
-        aria-multiline={inlineEditing ? true : undefined}
-        aria-label={inlineEditing ? t('Editing {0}', evidence.path) : undefined}
-        onClick={(event) => {
-          // ⌘-click on a call opens its definition, as in the read-only view.
-          if (!inlineEditing || !(event.metaKey || event.ctrlKey)) return;
-          const span = (event.target as HTMLElement).closest<HTMLElement>('[data-edit-line]');
-          const selection = window.getSelection();
-          if (!span || !selection?.anchorNode) return;
-          const line = Number(span.dataset.editLine);
-          if (inlineEditing.chunks[line - 1] !== originalChunks[line - 1]) return;
-          const range = document.createRange();
-          range.selectNodeContents(span);
-          range.setEnd(selection.anchorNode, selection.anchorOffset);
-          const at = range.toString().length;
-          const link = links[line - 1]?.find((item) => at >= item.start && at <= item.end);
-          if (link) onDefinition?.(link);
-        }}
-        onPointerMove={(e) => {
-          if (!drag.current || drag.current.pointer !== e.pointerId) return;
-          drag.current.x = e.clientX;
-          drag.current.y = e.clientY;
-          updateDrag();
-        }}
-        onPointerUp={(e) => {
-          const current = drag.current;
-          if (!current || current.pointer !== e.pointerId) return;
-          updateDrag();
-          const range = current.range;
-          stopDrag();
-          setDragRange(null);
-          selectionAnchor.current = current.anchor;
-          onSelect(range.startLine, range);
-          if (e.currentTarget.hasPointerCapture(e.pointerId))
-            e.currentTarget.releasePointerCapture(e.pointerId);
-          // Only the click that ends this drag is swallowed. Under pointer capture there may be
-          // none, and a flag left on would eat the next click, e.g. folding a method.
-          window.setTimeout(() => (suppressClick.current = false));
-        }}
-        onPointerCancel={() => {
-          stopDrag();
-          setDragRange(null);
-          suppressClick.current = false;
-        }}
-        onLostPointerCapture={() => {
-          if (drag.current) {
-            stopDrag();
-            setDragRange(null);
+      {shownView === 'preview' ? (
+        <MarkdownPreview text={text} comments={previewComments(true)} images={markdownImages} />
+      ) : (
+        <MarkdownSplit
+          split={shownView === 'split'}
+          preview={
+            <MarkdownPreview
+              text={text}
+              comments={previewComments(false)}
+              images={markdownImages}
+            />
           }
-        }}
-        onClickCapture={(e) => {
-          if (suppressClick.current) {
-            suppressClick.current = false;
-            e.preventDefault();
-            e.stopPropagation();
-          }
-        }}
-        ref={(node) => {
-          ref.current = node;
-          if (viewportRef) viewportRef.current = node;
-        }}
-      >
-        {!!unplacedThreads.length && (
-          <details
-            className="source-outdated-discussions"
-            open
-            contentEditable={inlineEditing ? false : undefined}
+        >
+          <div
+            className={`source-code syntax-light ${dragRange ? 'source-dragging' : ''} ${inlineEditing ? 'source-editable' : ''}`}
+            contentEditable={inlineEditing ? true : undefined}
+            suppressContentEditableWarning
+            spellCheck={inlineEditing ? false : undefined}
+            autoCorrect={inlineEditing ? 'off' : undefined}
+            autoCapitalize={inlineEditing ? 'off' : undefined}
+            role={inlineEditing ? 'textbox' : undefined}
+            aria-multiline={inlineEditing ? true : undefined}
+            aria-label={inlineEditing ? t('Editing {0}', evidence.path) : undefined}
+            onClick={(event) => {
+              // ⌘-click on a call opens its definition, as in the read-only view.
+              if (!inlineEditing || !(event.metaKey || event.ctrlKey)) return;
+              const span = (event.target as HTMLElement).closest<HTMLElement>('[data-edit-line]');
+              const selection = window.getSelection();
+              if (!span || !selection?.anchorNode) return;
+              const line = Number(span.dataset.editLine);
+              if (inlineEditing.chunks[line - 1] !== originalChunks[line - 1]) return;
+              const range = document.createRange();
+              range.selectNodeContents(span);
+              range.setEnd(selection.anchorNode, selection.anchorOffset);
+              const at = range.toString().length;
+              const link = links[line - 1]?.find((item) => at >= item.start && at <= item.end);
+              if (link) onDefinition?.(link);
+            }}
+            onPointerMove={(e) => {
+              if (!drag.current || drag.current.pointer !== e.pointerId) return;
+              drag.current.x = e.clientX;
+              drag.current.y = e.clientY;
+              updateDrag();
+            }}
+            onPointerUp={(e) => {
+              const current = drag.current;
+              if (!current || current.pointer !== e.pointerId) return;
+              updateDrag();
+              const range = current.range;
+              stopDrag();
+              setDragRange(null);
+              selectionAnchor.current = current.anchor;
+              onSelect(range.startLine, range);
+              if (e.currentTarget.hasPointerCapture(e.pointerId))
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              // Only the click that ends this drag is swallowed. Under pointer capture there may be
+              // none, and a flag left on would eat the next click, e.g. folding a method.
+              window.setTimeout(() => (suppressClick.current = false));
+            }}
+            onPointerCancel={() => {
+              stopDrag();
+              setDragRange(null);
+              suppressClick.current = false;
+            }}
+            onLostPointerCapture={() => {
+              if (drag.current) {
+                stopDrag();
+                setDragRange(null);
+              }
+            }}
+            onClickCapture={(e) => {
+              if (suppressClick.current) {
+                suppressClick.current = false;
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
+            ref={(node) => {
+              ref.current = node;
+              if (viewportRef) viewportRef.current = node;
+            }}
           >
-            <summary>
-              {t('Discussions of the previous version or the other side of the diff')}
-            </summary>
-            {unplacedThreads.map((thread) => (
-              <DiscussionThread
-                key={`${thread.root.repoId}:${thread.root.id}`}
-                thread={thread}
-                sessionId={discussionSessionId}
-                onReply={onDiscussionReply}
-                onReact={onDiscussionReaction}
-              />
-            ))}
-          </details>
-        )}
-        {methodRows.map(({ row, method: methodEntry, methodStart }, i) => {
-          const number = row.evidence.startLine;
-          const folded = methodEntry && isCollapsed(methodEntry);
-          if (folded && !methodStart) return null;
-          const hidden = hiddenRows.get(i);
-          if (hidden)
-            return hidden.first ? (
-              <SourceFoldRow
-                key={`fold:${hidden.fold.start}`}
-                fold={hidden.fold}
-                reveal={foldReveals.get(hidden.fold.start)}
-                rows={rows}
-                editing={!!inlineEditing}
-                onOpen={(action) => openFold(hidden.fold, action)}
-              />
-            ) : null;
-          const navigationTarget = isNavigationTarget(row);
-          const selected = isSelected(row);
-          const tokens = row.native
-            ? (lines[number - 1] ?? [])
-            : (patchTokens.get(`${row.kind}:${number}`) ?? []);
-          const threads = rowComments(row);
-          const editable =
-            !!inlineEditing && row.native && !row.historical && row.evidence.side === 'head';
-          const chunk = editable ? (inlineEditing!.chunks[number - 1] ?? '') : '';
-          // A line whose text moved into the previous one while editing; its anchors stay.
-          const joined = editable && !chunk && number > 1;
-          const Annotations = inlineEditing ? NonEditable : React.Fragment;
-          return (
-            <React.Fragment key={i}>
-              {methodStart && methodEntry && !ranges && (
-                <div
-                  contentEditable={inlineEditing ? false : undefined}
-                  className={`source-method-toolbar ${methodEntry.viewed ? 'viewed' : ''}`}
-                  data-source-side={folded ? evidence.side : undefined}
-                  data-source-line={folded ? number : undefined}
-                >
-                  <button
-                    className="source-method-name"
-                    aria-expanded={!folded}
-                    onClick={() => toggleMethod(methodEntry)}
-                    title={methodEntry.method.signature}
-                  >
-                    <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={14} />
-                    <code>{methodEntry.method.name}()</code>
-                    {folded && (
-                      <span>
-                        {methodEntry.method.evidence.endLine - number + 1} {t('lines')}
-                      </span>
-                    )}
-                  </button>
-                  {onSqlSelect && (
-                    <SqlButton
-                      methods={isQueryMethod(methodEntry.method) ? [methodEntry.method] : []}
-                      onOpen={(method) => onSqlSelect(method.evidence)}
-                    />
-                  )}
-                  <DiffStat {...(methodStats.get(methodEntry.key) ?? { added: 0, removed: 0 })} />
-                  <label className="source-method-viewed">
-                    <input
-                      type="checkbox"
-                      aria-label={t('{0}: viewed', methodEntry.method.name)}
-                      checked={methodEntry.viewed}
-                      disabled={methodPending.has(methodEntry.key)}
-                      onChange={(event) => {
-                        setExpandedMethods((previous) => {
-                          const next = new Set(previous);
-                          next.delete(methodEntry.key);
-                          return next;
-                        });
-                        setCollapsedMethods((previous) => {
-                          const next = new Set(previous);
-                          next.delete(methodEntry.key);
-                          return next;
-                        });
-                        onMethodViewed?.(methodEntry, event.target.checked);
-                      }}
-                    />
-                    {t('Viewed')}
-                  </label>
-                  {folded && methodsWithComments.has(methodEntry.key) && (
-                    <button className="text-button" onClick={() => toggleMethod(methodEntry)}>
-                      {t('Show comments')}
-                    </button>
-                  )}
-                </div>
-              )}
-              {!folded && (
-                <>
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.target === e.currentTarget && e.key === 'Enter')
-                        row.historical
-                          ? onHistoricalSource?.(row.evidence)
-                          : select(row.evidence, e.shiftKey);
-                    }}
-                    key={i}
-                    data-source-side={row.historical ? 'previous' : row.evidence.side}
-                    data-source-line={number}
-                    data-change-row={i}
-                    contentEditable={inlineEditing && !editable ? false : undefined}
-                    className={`source-line ${row.kind} ${joined ? 'source-line-joined' : ''} ${navigationTarget ? 'source-navigation-target' : ''} ${selected ? 'source-selected' : ''} ${changeBlocks[activeChange] && i >= changeBlocks[activeChange].start && i <= changeBlocks[activeChange].end ? 'source-current-change' : ''}`}
-                    onPointerDown={(e) => {
-                      if (
-                        row.historical ||
-                        e.button !== 0 ||
-                        e.metaKey ||
-                        e.ctrlKey ||
-                        e.shiftKey ||
-                        !(e.target as HTMLElement).closest('.source-number, .source-change-marker')
-                      )
-                        return;
-                      e.preventDefault();
-                      suppressClick.current = true;
-                      drag.current = {
-                        pointer: e.pointerId,
-                        anchor: row.evidence,
-                        range: row.evidence,
-                        x: e.clientX,
-                        y: e.clientY,
-                        frame: 0,
-                      };
-                      setDragRange(row.evidence);
-                      ref.current?.setPointerCapture(e.pointerId);
-                      drag.current.frame = requestAnimationFrame(dragScroll);
-                    }}
-                    onMouseDown={(e) => {
-                      if ((e.target as HTMLElement).closest('textarea, [data-edit-line]')) return;
-                      if (e.shiftKey && !e.metaKey && !e.ctrlKey) e.preventDefault();
-                    }}
-                    title={
-                      row.historical
-                        ? t('Removed since the last review. Click to open the previous code.')
-                        : undefined
-                    }
-                    onClick={(e) => {
-                      if (row.historical) return onHistoricalSource?.(row.evidence);
-                      // While editing, a click in the code places the caret; numbers comment.
-                      if (
-                        inlineEditing &&
-                        !(e.target as HTMLElement).closest('.source-number, .source-change-marker')
-                      )
-                        return;
-                      select(row.evidence, e.shiftKey);
-                    }}
-                  >
-                    <span
-                      className="source-number"
+            {!!unplacedThreads.length && (
+              <details
+                className="source-outdated-discussions"
+                open
+                contentEditable={inlineEditing ? false : undefined}
+              >
+                <summary>
+                  {t('Discussions of the previous version or the other side of the diff')}
+                </summary>
+                {unplacedThreads.map((thread) => (
+                  <DiscussionThread
+                    key={`${thread.root.repoId}:${thread.root.id}`}
+                    thread={thread}
+                    sessionId={discussionSessionId}
+                    onReply={onDiscussionReply}
+                    onReact={onDiscussionReaction}
+                  />
+                ))}
+              </details>
+            )}
+            {methodRows.map(({ row, method: methodEntry, methodStart }, i) => {
+              const number = row.evidence.startLine;
+              const folded = methodEntry && isCollapsed(methodEntry);
+              if (folded && !methodStart) return null;
+              const hidden = hiddenRows.get(i);
+              if (hidden)
+                return hidden.first ? (
+                  <SourceFoldRow
+                    key={`fold:${hidden.fold.start}`}
+                    fold={hidden.fold}
+                    reveal={foldReveals.get(hidden.fold.start)}
+                    rows={rows}
+                    editing={!!inlineEditing}
+                    onOpen={(action) => openFold(hidden.fold, action)}
+                  />
+                ) : null;
+              const navigationTarget = isNavigationTarget(row);
+              const selected = isSelected(row);
+              const tokens = row.native
+                ? (lines[number - 1] ?? [])
+                : (patchTokens.get(`${row.kind}:${number}`) ?? []);
+              const threads = rowComments(row);
+              const editable =
+                !!inlineEditing && row.native && !row.historical && row.evidence.side === 'head';
+              const chunk = editable ? (inlineEditing!.chunks[number - 1] ?? '') : '';
+              // A line whose text moved into the previous one while editing; its anchors stay.
+              const joined = editable && !chunk && number > 1;
+              const Annotations = inlineEditing ? NonEditable : React.Fragment;
+              return (
+                <React.Fragment key={i}>
+                  {methodStart && methodEntry && !ranges && (
+                    <div
                       contentEditable={inlineEditing ? false : undefined}
+                      className={`source-method-toolbar ${methodEntry.viewed ? 'viewed' : ''}`}
+                      data-source-side={folded ? evidence.side : undefined}
+                      data-source-line={folded ? number : undefined}
                     >
-                      {row.left}
-                    </span>
-                    <span
-                      className="source-number"
-                      contentEditable={inlineEditing ? false : undefined}
-                    >
-                      {row.right}
-                    </span>
-                    <code>
-                      <span
-                        className="source-change-marker"
-                        aria-hidden="true"
-                        contentEditable={inlineEditing ? false : undefined}
+                      <button
+                        className="source-method-name"
+                        aria-expanded={!folded}
+                        onClick={() => toggleMethod(methodEntry)}
+                        title={methodEntry.method.signature}
                       >
-                        {row.kind === 'addition' ? '+' : row.kind === 'deletion' ? '−' : ' '}
-                      </span>
-                      {editable ? (
-                        <EditText
-                          key={`${generation}:${number}`}
-                          value={chunk}
-                          original={originalChunks[number - 1] ?? ''}
-                          line={number}
-                          path={evidence.path}
+                        <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={14} />
+                        <code>{methodEntry.method.name}()</code>
+                        {folded && (
+                          <span>
+                            {methodEntry.method.evidence.endLine - number + 1} {t('lines')}
+                          </span>
+                        )}
+                      </button>
+                      {onSqlSelect && (
+                        <SqlButton
+                          methods={isQueryMethod(methodEntry.method) ? [methodEntry.method] : []}
+                          onOpen={(method) => onSqlSelect(method.evidence)}
                         />
-                      ) : (
-                        <>
-                          <CodeTokens
-                            tokens={tokens}
-                            links={row.native ? links[number - 1] : []}
-                            onDefinition={onDefinition}
-                          />
-                          {tokens.length === 0 ? row.text || ' ' : null}
-                        </>
                       )}
-                    </code>
-                  </div>
-                  <Annotations>
-                    <CodeComments
-                      comments={threads}
-                      onDelete={row.historical ? undefined : onDeleteComment}
-                      deletableIds={
-                        deletableCommentIds ??
-                        (comparison ? new Set(comments.map((comment) => comment.id)) : undefined)
-                      }
-                    />
-                    {!row.historical && annotations?.at(row.evidence)}
-                    {rowDiscussions(row).map((thread) => (
-                      <DiscussionThread
-                        key={`${thread.root.repoId}:${thread.root.id}`}
-                        thread={thread}
-                        sessionId={discussionSessionId}
-                        onReply={onDiscussionReply}
-                        onReact={onDiscussionReaction}
+                      <DiffStat
+                        {...(methodStats.get(methodEntry.key) ?? { added: 0, removed: 0 })}
                       />
-                    ))}
-                    {!row.historical &&
-                      selection &&
-                      row.evidence.side === selection.side &&
-                      row.evidence.path === selection.path &&
-                      number === selection.endLine &&
-                      commentEditor && (
-                        <div
-                          className="source-inline-comment"
-                          ref={editor}
-                          role="region"
-                          aria-label={t('Comment on the selected fragment')}
-                        >
-                          {commentEditor}
-                        </div>
+                      <label className="source-method-viewed">
+                        <input
+                          type="checkbox"
+                          aria-label={t('{0}: viewed', methodEntry.method.name)}
+                          checked={methodEntry.viewed}
+                          disabled={methodPending.has(methodEntry.key)}
+                          onChange={(event) => {
+                            setExpandedMethods((previous) => {
+                              const next = new Set(previous);
+                              next.delete(methodEntry.key);
+                              return next;
+                            });
+                            setCollapsedMethods((previous) => {
+                              const next = new Set(previous);
+                              next.delete(methodEntry.key);
+                              return next;
+                            });
+                            onMethodViewed?.(methodEntry, event.target.checked);
+                          }}
+                        />
+                        {t('Viewed')}
+                      </label>
+                      {folded && methodsWithComments.has(methodEntry.key) && (
+                        <button className="text-button" onClick={() => toggleMethod(methodEntry)}>
+                          {t('Show comments')}
+                        </button>
                       )}
-                  </Annotations>
-                </>
-              )}
-            </React.Fragment>
-          );
-        })}
-      </div>
+                    </div>
+                  )}
+                  {!folded && (
+                    <>
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.target === e.currentTarget && e.key === 'Enter')
+                            row.historical
+                              ? onHistoricalSource?.(row.evidence)
+                              : select(row.evidence, e.shiftKey);
+                        }}
+                        key={i}
+                        data-source-side={row.historical ? 'previous' : row.evidence.side}
+                        data-source-line={number}
+                        data-change-row={i}
+                        contentEditable={inlineEditing && !editable ? false : undefined}
+                        className={`source-line ${row.kind} ${joined ? 'source-line-joined' : ''} ${navigationTarget ? 'source-navigation-target' : ''} ${selected ? 'source-selected' : ''} ${changeBlocks[activeChange] && i >= changeBlocks[activeChange].start && i <= changeBlocks[activeChange].end ? 'source-current-change' : ''}`}
+                        onPointerDown={(e) => {
+                          if (
+                            row.historical ||
+                            e.button !== 0 ||
+                            e.metaKey ||
+                            e.ctrlKey ||
+                            e.shiftKey ||
+                            !(e.target as HTMLElement).closest(
+                              '.source-number, .source-change-marker',
+                            )
+                          )
+                            return;
+                          e.preventDefault();
+                          suppressClick.current = true;
+                          drag.current = {
+                            pointer: e.pointerId,
+                            anchor: row.evidence,
+                            range: row.evidence,
+                            x: e.clientX,
+                            y: e.clientY,
+                            frame: 0,
+                          };
+                          setDragRange(row.evidence);
+                          ref.current?.setPointerCapture(e.pointerId);
+                          drag.current.frame = requestAnimationFrame(dragScroll);
+                        }}
+                        onMouseDown={(e) => {
+                          if ((e.target as HTMLElement).closest('textarea, [data-edit-line]'))
+                            return;
+                          if (e.shiftKey && !e.metaKey && !e.ctrlKey) e.preventDefault();
+                        }}
+                        title={
+                          row.historical
+                            ? t('Removed since the last review. Click to open the previous code.')
+                            : undefined
+                        }
+                        onClick={(e) => {
+                          if (row.historical) return onHistoricalSource?.(row.evidence);
+                          // While editing, a click in the code places the caret; numbers comment.
+                          if (
+                            inlineEditing &&
+                            !(e.target as HTMLElement).closest(
+                              '.source-number, .source-change-marker',
+                            )
+                          )
+                            return;
+                          select(row.evidence, e.shiftKey);
+                        }}
+                      >
+                        <span
+                          className="source-number"
+                          contentEditable={inlineEditing ? false : undefined}
+                        >
+                          {row.left}
+                        </span>
+                        <span
+                          className="source-number"
+                          contentEditable={inlineEditing ? false : undefined}
+                        >
+                          {row.right}
+                        </span>
+                        <code>
+                          <span
+                            className="source-change-marker"
+                            aria-hidden="true"
+                            contentEditable={inlineEditing ? false : undefined}
+                          >
+                            {row.kind === 'addition' ? '+' : row.kind === 'deletion' ? '−' : ' '}
+                          </span>
+                          {editable ? (
+                            <EditText
+                              key={`${generation}:${number}`}
+                              value={chunk}
+                              original={originalChunks[number - 1] ?? ''}
+                              line={number}
+                              path={evidence.path}
+                            />
+                          ) : (
+                            <>
+                              <CodeTokens
+                                tokens={tokens}
+                                links={row.native ? links[number - 1] : []}
+                                onDefinition={onDefinition}
+                              />
+                              {tokens.length === 0 ? row.text || ' ' : null}
+                            </>
+                          )}
+                        </code>
+                      </div>
+                      <Annotations>
+                        <CodeComments
+                          comments={threads}
+                          onDelete={row.historical ? undefined : onDeleteComment}
+                          deletableIds={
+                            deletableCommentIds ??
+                            (comparison
+                              ? new Set(comments.map((comment) => comment.id))
+                              : undefined)
+                          }
+                        />
+                        {!row.historical && annotations?.at(row.evidence)}
+                        {rowDiscussions(row).map((thread) => (
+                          <DiscussionThread
+                            key={`${thread.root.repoId}:${thread.root.id}`}
+                            thread={thread}
+                            sessionId={discussionSessionId}
+                            onReply={onDiscussionReply}
+                            onReact={onDiscussionReaction}
+                          />
+                        ))}
+                        {!row.historical &&
+                          selection &&
+                          row.evidence.side === selection.side &&
+                          row.evidence.path === selection.path &&
+                          number === selection.endLine &&
+                          commentEditor && (
+                            <div
+                              className="source-inline-comment"
+                              ref={editor}
+                              role="region"
+                              aria-label={t('Comment on the selected fragment')}
+                            >
+                              {commentEditor}
+                            </div>
+                          )}
+                      </Annotations>
+                    </>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
+        </MarkdownSplit>
+      )}
     </>
   );
 }

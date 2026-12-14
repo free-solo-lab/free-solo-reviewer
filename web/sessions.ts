@@ -8,6 +8,14 @@ const INDEX_CACHE_LIMIT = 16;
 const indexes = new Map<string, Promise<SourceIndex>>();
 const navigation = new Map<string, Promise<SourceIndex>>();
 const sources = new Map<string, Promise<{ text: string }>>();
+/** The address of a picture of a snapshot, for an image file or an image of a document. */
+export function snapshotImageUrl(
+  sessionId: string,
+  snapshotId: string,
+  evidence: Pick<Evidence, 'repoId' | 'side' | 'path'>,
+) {
+  return `/api/sessions/${sessionId}/image?${new URLSearchParams({ repoId: evidence.repoId, side: evidence.side, path: evidence.path, snapshotId })}`;
+}
 /** Snapshot files are immutable and shared by every code block of a scenario. */
 export function loadSnapshotSource(sessionId: string, snapshotId: string, evidence: Evidence) {
   const key = JSON.stringify([

@@ -9,6 +9,20 @@ const paths = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  markdownSource: <path d="M4 6h16M4 10h16M4 14h16M4 18h10" />,
+  markdownSplit: (
+    <>
+      <path d="M3 6h7M3 10h7M3 14h7M3 18h5" />
+      <rect x="14" y="5" width="7" height="14" rx="1.5" />
+    </>
+  ),
+  markdownPreview: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="9" cy="10" r="1.6" />
+      <path d="m21 16-5-5-9 9" />
+    </>
+  ),
   overview: (
     <>
       <rect x="3" y="3" width="7" height="7" rx="1.5" />

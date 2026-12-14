@@ -2,6 +2,7 @@ import { ChangedFilesMenu } from '../ChangedFilesMenu';
 import { SourcePanel } from '../workspace/SourcePanel';
 import { useWorkspace } from '../workspace/state';
 import styles from './ReviewPage.module.css';
+import { isPictureFile, snapshotFileSide } from '../../shared/images';
 import { t } from '../../shared/i18n';
 import { linkScenarios } from '../../shared/scenario-flows';
 import { useMemo } from 'react';
@@ -58,6 +59,7 @@ export function ReviewPage() {
             snapshot &&
             !snapshot.headFiles.includes(path) &&
             !snapshot.baseFiles.includes(path) &&
+            !isPictureFile(path) &&
             comparisonRevision
           ) {
             const prior = comparisonRevision.snapshots.find(
@@ -78,7 +80,7 @@ export function ReviewPage() {
             void openSource({
               repoId: snapshot.repoId,
               path,
-              side: snapshot.headFiles.includes(path) ? 'head' : 'base',
+              side: snapshotFileSide(snapshot, path),
               startLine: 1,
               endLine: 1,
             });

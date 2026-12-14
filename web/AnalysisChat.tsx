@@ -4,6 +4,9 @@ import { useWorkspace } from './workspace/state';
 import type { FixChat, FixChatEvent } from '../shared/fix-chat';
 import type { AnalysisRun, ReviewSession, Snapshot } from '../shared/model';
 import { api } from './api';
+import { useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from './queries';
+import { addCodexTask, workingSnapshots } from './codex-task';
 import { fetchSession } from './sessions';
 import { Markdown } from './Markdown';
 import { Icon, IconButton, type IconName } from './icons';
@@ -27,7 +30,9 @@ export function AnalysisChat({
   run: AnalysisRun | null;
   onUpdate: (session: ReviewSession) => void;
 }) {
-  const { fixChatOpen, setFixChatOpen, sessionData, saveDrafts, load } = useWorkspace();
+  const { fixChatOpen, setFixChatOpen, sessionData, saveDrafts, load, drafts, updateDraft } =
+    useWorkspace();
+  const queryClient = useQueryClient();
   const [fixChat, setFixChat] = useState<FixChat | null>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -136,7 +141,26 @@ export function AnalysisChat({
               : run
                 ? { tone: 'done', icon: 'check', label: t('Done') }
                 : undefined;
-  const canSend = !busy && !!run && !!text.trim() && run.state !== 'complete';
+  // While the analysis can take notes they go to it; afterwards the console talks to Codex in the
+  // working folder, like the Codex window: a new task, or the answer Codex is waiting for.
+  const notes = !!run && run.state !== 'complete';
+  const working = workingSnapshots(snapshots);
+  const taskSnapshot =
+    working.find((snapshot) => snapshot.repoId === fixChat?.repoId) ?? working[0];
+  const question = fixChat?.state === 'waiting_input' ? fixChat.pending : undefined;
+  const codexMode = notes
+    ? undefined
+    : fixRunning
+      ? { ready: false, hint: t('Codex is working') }
+      : fixChat?.state === 'waiting_approval'
+        ? { ready: false, hint: t('Codex is waiting for approval') }
+        : question
+          ? { ready: true, hint: t('Your answer to the question…') }
+          : taskSnapshot
+            ? { ready: true, hint: t('A question or task for Codex…') }
+            : { ready: false, hint: t('Notes can be added while the analysis is running') };
+  const canWrite = notes || !!codexMode?.ready;
+  const canSend = !busy && !!text.trim() && canWrite;
   const action = async (endpoint: string, body: object = {}) => {
     setBusy(true);
     setError('');
@@ -145,6 +169,38 @@ export function AnalysisChat({
       onUpdate(await fetchSession(sessionId));
       if (endpoint === 'analysis-message') setText('');
       follow.current = true;
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const tellCodex = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      let chat: FixChat;
+      if (question)
+        chat = await api<FixChat>(`/sessions/${sessionId}/fix-chat/respond`, 'POST', {
+          requestId: question.id,
+          answer: text,
+        });
+      else {
+        const stepId = addCodexTask(drafts, taskSnapshot, text, updateDraft);
+        await saveDrafts();
+        chat = await api<FixChat>(`/sessions/${sessionId}/fix-chat`, 'POST', {
+          repoId: taskSnapshot!.repoId,
+          action: 'step',
+          message: text,
+          stepId,
+        });
+      }
+      setFixChat(chat);
+      setText('');
+      follow.current = true;
+      void queryClient.invalidateQueries({ queryKey: queryKeys.fixAttention });
+      // A folder named in the task becomes readable.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.repositories });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -400,12 +456,14 @@ export function AnalysisChat({
             className={styles.analysisChatCompose}
             onSubmit={(event) => {
               event.preventDefault();
-              if (canSend) void action('analysis-message', { text });
+              if (!canSend) return;
+              if (notes) void action('analysis-message', { text });
+              else void tellCodex();
             }}
           >
             <textarea
               ref={input}
-              aria-label={t('Note for the analysis')}
+              aria-label={notes ? t('Note for the analysis') : t('Codex message')}
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
@@ -419,29 +477,27 @@ export function AnalysisChat({
               }}
               rows={1}
               maxLength={12000}
-              placeholder={
-                run && run.state !== 'complete'
-                  ? t('Add context or clarify the task…')
-                  : t('Notes can be added while the analysis is running')
-              }
-              disabled={!run || run.state === 'complete'}
+              placeholder={notes ? t('Add context or clarify the task…') : codexMode?.hint}
+              disabled={!canWrite}
             />
             <IconButton
               type="submit"
               icon="arrowUp"
-              label={t('Add context (Enter)')}
+              label={notes ? t('Add context (Enter)') : t('Give to Codex')}
               className={styles.analysisChatSend}
               disabled={!canSend}
             />
           </form>
           <small className={styles.analysisChatHint}>
-            {running
-              ? t(
-                  'A note pauses the current stage. Press “Continue” to include it in the same conversation.',
-                )
-              : t(
-                  'History and finished results are kept. Continuing does not start the review over.',
-                )}
+            {!notes
+              ? t('Codex does this task in the working folder now')
+              : running
+                ? t(
+                    'A note pauses the current stage. Press “Continue” to include it in the same conversation.',
+                  )
+                : t(
+                    'History and finished results are kept. Continuing does not start the review over.',
+                  )}
           </small>
         </>
       )}

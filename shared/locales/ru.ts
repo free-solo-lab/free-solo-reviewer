@@ -1962,4 +1962,16 @@ export const ru: Record<string, string> = {
   'At most {0} folders can be given to Codex.': 'Codex можно открыть не больше {0} папок.',
   'Codex may read {0}: the path is named in the task.':
     'Codex может читать {0}: путь указан в задаче.',
+  'A question or task for Codex…': 'Вопрос или задача для Codex…',
+  // Markdown view
+  'Source text': 'Исходный текст',
+  'Source and preview side by side': 'Исходный текст и просмотр рядом',
+  'Markdown view': 'Вид Markdown',
+  // Pictures
+  Before: 'Было',
+  After: 'Стало',
+  'The picture could not be loaded.': 'Не удалось загрузить картинку.',
+  'Only pictures can be shown this way.': 'Так можно показать только картинку.',
+  'The picture is too large to show.': 'Картинка слишком большая для показа.',
+  'Remarks: {0}': 'Замечаний: {0}',
 };

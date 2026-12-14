@@ -29,16 +29,25 @@ export function useDrafts({
   draftsRef.current = drafts;
   const draftRevision = useRef(0);
   const draftSaveQueue = useRef(new DraftSaveQueue());
-  const snapshotKey = sessionData?.snapshots.map((snapshot) => snapshot.id).join(',') ?? '';
+  const snapshotKey =
+    sessionData?.snapshots.map((snapshot) => `${snapshot.id}:${snapshot.headSha}`).join(',') ?? '';
   // Read at save time: a save started from an older render must not use replaced snapshots.
   const snapshotIds = useRef<string[]>([]);
-  snapshotIds.current = snapshotKey ? snapshotKey.split(',') : [];
+  snapshotIds.current = sessionData?.snapshots.map((snapshot) => snapshot.id) ?? [];
+  const heads = new Map(sessionData?.snapshots.map((s) => [s.id, s.headSha]));
   // New commits (from GitHub or a Codex fix) replace the snapshots and the server moves their
-  // drafts along; drafts of the replaced snapshots are reloaded instead of saved to them.
+  // drafts along; drafts of the replaced snapshots are reloaded instead of saved to them. Pushed
+  // code that is already under review keeps its snapshot, on the pushed commit.
   useEffect(() => {
     if (!sessionData) return;
     const id = sessionData.id;
-    if (currentDrafts(draftsRef.current, snapshotIds.current).length === draftsRef.current.length)
+    if (
+      draftsRef.current.every(
+        (draft) =>
+          heads.has(draft.snapshotId) &&
+          (draft.state !== 'draft' || heads.get(draft.snapshotId) === draft.headSha),
+      )
+    )
       return;
     let active = true;
     const replace = (next: ReviewDraft[], keepDirty: boolean) => {
@@ -53,7 +62,14 @@ export function useDrafts({
         const { drafts: next, kept } = resyncDrafts(draftsRef.current, remote);
         replace(next, kept);
       })
-      .catch(() => replace(currentDrafts(draftsRef.current, snapshotIds.current), true));
+      .catch(() =>
+        replace(
+          currentDrafts(draftsRef.current, snapshotIds.current).map((draft) =>
+            draft.state === 'draft' ? { ...draft, headSha: heads.get(draft.snapshotId)! } : draft,
+          ),
+          true,
+        ),
+      );
     return () => {
       active = false;
     };
