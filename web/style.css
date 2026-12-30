@@ -1249,6 +1249,7 @@ nav {
   background: white;
 }
 .source-code > .source-line {
+  position: relative;
   display: flex;
   min-width: 100%;
   width: max-content;
@@ -2769,6 +2770,33 @@ main.secondary-menu-page:not(:has(.secondary-menu)) {
   background: #e8eefb;
   color: #3f5fa8;
   font-weight: 600;
+}
+.code-question-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.code-question-tools .icon-button {
+  width: 26px;
+  height: 26px;
+}
+/* Questions collapsed on a line; the mark sits left of the line numbers. */
+.source-line > .icon-button.code-question-mark {
+  position: absolute;
+  top: 2px;
+  left: 1px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  color: #6b84d6;
+}
+.source-line > .icon-button.code-question-mark svg {
+  width: 13px;
+  height: 13px;
+}
+.source-line > .icon-button.code-question-mark:hover {
+  color: #4a63b8;
 }
 .code-question-text {
   margin: 0 0 10px;

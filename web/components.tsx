@@ -938,8 +938,17 @@ export function SourceCode({
   /** Opens the SQL of a query method in the side panel; its button sits on the method's bar. */
   onSqlSelect?: (evidence: Evidence) => void;
   deletableCommentIds?: Set<string>;
-  /** More cards under a line, e.g. questions to Codex; their lines are never folded away. */
-  annotations?: { at: (line: Evidence) => React.ReactNode; has: (line: Evidence) => boolean };
+  /**
+   * More cards under a line, e.g. questions to Codex; their lines are never folded away. `mark`
+   * stands on the line's margin for the cards collapsed there; the Markdown preview has margin
+   * marks of its own, so it takes every card from `all`.
+   */
+  annotations?: {
+    at: (line: Evidence) => React.ReactNode;
+    all: (line: Evidence) => React.ReactNode;
+    mark: (line: Evidence) => React.ReactNode;
+    has: (line: Evidence) => boolean;
+  };
   ranges?: Evidence[];
   strictRanges?: boolean;
   autoScroll?: boolean;
@@ -1471,7 +1480,7 @@ export function SourceCode({
     for (let line = 1; annotations && line <= lines.length; line++) {
       const at = { ...evidence, startLine: line, endLine: line };
       if (annotations.has(at))
-        marks.push({ id: `note:${line}`, start: line, end: line, content: annotations.at(at) });
+        marks.push({ id: `note:${line}`, start: line, end: line, content: annotations.all(at) });
     }
     return marks;
   };
@@ -1824,6 +1833,7 @@ export function SourceCode({
                           select(row.evidence, e.shiftKey);
                         }}
                       >
+                        {!row.historical && annotations?.mark(row.evidence)}
                         <span
                           className="source-number"
                           contentEditable={inlineEditing ? false : undefined}
