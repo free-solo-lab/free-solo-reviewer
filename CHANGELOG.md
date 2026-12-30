@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-30
+
+A minor release: less noise in the code under review. Questions to Codex collapse to a mark on the margin, and scenario code no longer repeats service messages under every file. Nothing needs preparation.
+
+### Added
+
+- A question to Codex can be collapsed to a mark on the margin of its line, so it does not interrupt the code in other scenarios; a click on the mark opens it again. The choice is remembered.
+
+### Changed
+
+- Scenario code no longer repeats under every file that editing is unavailable because the working folder is on another branch; the whole file still says so and offers to switch.
+- Method marks that did not load are requested again instead of showing an error above the code.
+
+### Security
+
+- `axios` 1.23.0, `minimatch` 11.0.31 and `semver` 7.8.6.
+
 ## [0.6.0] — 2026-12-14
 
 A minor release: Markdown files can be read as a document and commented right in the preview, like notes in a reader; pictures are shown, in Markdown and as image files; the Codex console takes tasks after the analysis. Drafts remember the phrase a preview comment was made on; nothing needs preparation.
@@ -204,7 +221,8 @@ The first public alpha. Features, the data format and settings may still change.
 - Replies and reactions for every reviewer comment on the **Comments** page: line comments, conversation comments and review summaries.
 - Secret scanning and `shellcheck` in CI; issue and pull request templates.
 
-[Unreleased]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/free-solo-lab/free-solo-reviewer/compare/v0.3.0...v0.4.0

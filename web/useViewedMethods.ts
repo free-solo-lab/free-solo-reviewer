@@ -5,6 +5,12 @@ import type { MethodView } from '../shared/viewed-methods';
 import { api } from './api';
 import { t } from '../shared/i18n';
 
+/**
+ * Marks that did not load only hide their checkboxes: no message interrupts the review, so a
+ * dropped request is repeated instead.
+ */
+const LOAD_RETRIES = 2;
+
 /** One file's method marks; every view of that file shares this cache entry. */
 const methodsQuery = (sessionId: string, snapshot: Snapshot, evidence: Evidence) => ({
   queryKey: [
@@ -15,6 +21,7 @@ const methodsQuery = (sessionId: string, snapshot: Snapshot, evidence: Evidence)
     api<MethodView[]>(
       `/sessions/${sessionId}/viewed-methods?${new URLSearchParams({ snapshotId: snapshot.id, path: evidence.path, side: evidence.side })}`,
     ),
+  retry: LOAD_RETRIES,
 });
 const markable = (snapshot: Snapshot | undefined, evidence: Evidence | undefined) =>
   !!(
@@ -53,6 +60,7 @@ export function useViewedMethods(
     queryKey: key,
     enabled,
     queryFn: () => methodsQuery(sessionId!, snapshot!, evidence!).queryFn(),
+    retry: LOAD_RETRIES,
   });
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [error, setError] = useState('');
@@ -89,7 +97,7 @@ export function useViewedMethods(
   return {
     methods: enabled ? (query.data ?? []) : [],
     pending,
-    error: error || (query.error ? t('Could not load method marks.') : ''),
+    error,
     setViewed,
   };
 }
@@ -167,7 +175,7 @@ export function useViewedMethodGroup(
     viewed: methods.filter((item) => item.view.viewed).length,
     loading: queries.some((query) => query.isPending),
     saving,
-    error: error || (queries.some((query) => query.error) ? t('Could not load method marks.') : ''),
+    error,
     setViewed,
   };
 }

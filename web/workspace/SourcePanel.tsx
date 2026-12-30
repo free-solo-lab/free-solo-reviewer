@@ -20,9 +20,10 @@ import {
 import { errorMessage } from '../../shared/errors';
 import { t } from '../../shared/i18n';
 import { reviewSnapshotId } from '../../shared/review-timeline';
-import { questionsAtLine } from '../../shared/code-questions';
+import { questionsAtLine, type CodeQuestion } from '../../shared/code-questions';
+import { setQuestionCollapsed, useCollapsedQuestions } from '../collapsed-questions';
 import { useCodeQuestions } from '../useCodeQuestions';
-import { CodeQuestionCard } from './CodeQuestionCard';
+import { CodeQuestionCard, CodeQuestionMark } from './CodeQuestionCard';
 
 /**
  * Who a note on selected code is for: the review, a task for Codex fixes, or a question Codex
@@ -121,6 +122,24 @@ export function SourcePanel({
       question.snapshotId === sourceSnapshot?.id &&
       question.evidence.repoId === source.evidence.repoId &&
       question.evidence.path === source.evidence.path,
+  );
+  const collapsedQuestions = useCollapsedQuestions();
+  const questionCard = (question: CodeQuestion, onCollapse?: () => void) => (
+    <CodeQuestionCard
+      key={question.id}
+      question={question}
+      onComment={sourceReadOnly ? undefined : () => writeFrom(question.evidence, 'review')}
+      onTask={sourceReadOnly ? undefined : () => writeFrom(question.evidence, 'codex')}
+      onAgain={() =>
+        void codeQuestions
+          .remove(question.id)
+          .then(() => askCodex(question.evidence, question.question))
+      }
+      onDelete={() =>
+        void codeQuestions.remove(question.id).then(() => setQuestionCollapsed(question.id, false))
+      }
+      onCollapse={onCollapse}
+    />
   );
   const askCodex = async (evidence: Evidence, text: string) => {
     if (!sourceSnapshot) return false;
@@ -417,7 +436,9 @@ export function SourcePanel({
           onClose={() => setDefinitionPicker(null)}
         />
       )}
-      {editError && !activeEdit?.error && (
+      {/* A scenario repeats this panel for every file: there the wrong branch only leaves the code
+          read-only, and the whole file offers to switch. */}
+      {editError && !activeEdit?.error && !(flow && isWrongBranch(editError)) && (
         <p className={styles.editNote}>
           {editError}{' '}
           {isWrongBranch(editError) && sourceSnapshot?.pr ? (
@@ -477,22 +498,26 @@ export function SourcePanel({
           annotations={{
             has: (line) => questionsAtLine(fileQuestions, line).length > 0,
             at: (line) =>
-              questionsAtLine(fileQuestions, line).map((question) => (
-                <CodeQuestionCard
-                  key={question.id}
-                  question={question}
-                  onComment={
-                    sourceReadOnly ? undefined : () => writeFrom(question.evidence, 'review')
+              questionsAtLine(fileQuestions, line)
+                .filter((question) => !collapsedQuestions.has(question.id))
+                .map((question) =>
+                  questionCard(question, () => setQuestionCollapsed(question.id, true)),
+                ),
+            all: (line) =>
+              questionsAtLine(fileQuestions, line).map((question) => questionCard(question)),
+            mark: (line) => {
+              const collapsed = questionsAtLine(fileQuestions, line).filter((question) =>
+                collapsedQuestions.has(question.id),
+              );
+              return (
+                <CodeQuestionMark
+                  questions={collapsed}
+                  onOpen={() =>
+                    collapsed.forEach((question) => setQuestionCollapsed(question.id, false))
                   }
-                  onTask={sourceReadOnly ? undefined : () => writeFrom(question.evidence, 'codex')}
-                  onAgain={() =>
-                    void codeQuestions
-                      .remove(question.id)
-                      .then(() => askCodex(question.evidence, question.question))
-                  }
-                  onDelete={() => void codeQuestions.remove(question.id)}
                 />
-              )),
+              );
+            },
           }}
           ranges={ranges}
           strictRanges={strictRanges}

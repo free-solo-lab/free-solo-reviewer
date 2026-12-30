@@ -13,12 +13,14 @@ export function CodeQuestionCard({
   onTask,
   onAgain,
   onDelete,
+  onCollapse,
 }: {
   question: CodeQuestion;
   onComment?: () => void;
   onTask?: () => void;
   onAgain?: () => void;
   onDelete?: () => void;
+  onCollapse?: () => void;
 }) {
   const { startLine, endLine } = question.evidence;
   return (
@@ -31,14 +33,23 @@ export function CodeQuestionCard({
             : t('Lines {0}–{1}', startLine, endLine)}
         </span>
         <small title={t('Not sent to GitHub or to the fixes')}>{t('Only for you')}</small>
-        {onDelete && (
-          <IconButton
-            icon="trash"
-            label={t('Delete question')}
-            className="code-comment-delete"
-            onClick={onDelete}
-          />
-        )}
+        <div className="code-question-tools">
+          {onCollapse && (
+            <IconButton
+              icon="chevronUp"
+              label={t('Collapse to a mark on the margin')}
+              onClick={onCollapse}
+            />
+          )}
+          {onDelete && (
+            <IconButton
+              icon="trash"
+              label={t('Delete question')}
+              className="code-comment-delete"
+              onClick={onDelete}
+            />
+          )}
+        </div>
       </div>
       <p className="code-question-text">{question.question}</p>
       {question.state === 'running' ? (
@@ -74,5 +85,30 @@ export function CodeQuestionCard({
         </div>
       )}
     </article>
+  );
+}
+
+/** The questions collapsed on a line, as one mark on its margin; a click opens them again. */
+export function CodeQuestionMark({
+  questions,
+  onOpen,
+}: {
+  questions: CodeQuestion[];
+  onOpen: () => void;
+}) {
+  if (!questions.length) return null;
+  return (
+    <IconButton
+      icon="message"
+      label={`${t('Question to Codex')}: ${questions.map((item) => item.question).join(' · ')}`}
+      className="code-question-mark"
+      // The line may be a part of the editor; the mark is never its text.
+      contentEditable={false}
+      onClick={(event) => {
+        // A click on the line itself starts a comment.
+        event.stopPropagation();
+        onOpen();
+      }}
+    />
   );
 }
